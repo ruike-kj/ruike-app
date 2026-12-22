@@ -37,6 +37,8 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.SslErrorHandler;
@@ -101,6 +103,8 @@ public class MainActivity extends Activity {
     private TextView pullIndicator;
     private View updateDot;
     private FrameLayout splash;
+    private View tabBarView;
+    private View fabView;
     private boolean splashDone;
     private ValueCallback<Uri[]> filePathCallback;
     private final Map<Long, String> pendingDownloads = new HashMap<>();
@@ -169,13 +173,23 @@ public class MainActivity extends Activity {
             }
         }
 
-        getWindow().setStatusBarColor(colorBg);
-        getWindow().setNavigationBarColor(colorBg);
-        if (!dark) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        // 沉浸式：状态栏与系统导航栏透明，网页内容延伸到屏幕边缘
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
         }
+        int uiFlags = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+        if (!dark) {
+            uiFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(uiFlags);
 
         CookieManager.getInstance().setAcceptCookie(true);
         IntentFilter downloadFilter =
@@ -245,8 +259,6 @@ public class MainActivity extends Activity {
         progressBar.setMax(100);
         progressBar.setProgress(0);
         progressBar.setVisibility(View.INVISIBLE);
-        column.addView(progressBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         FrameLayout content = new FrameLayout(this);
         for (int i = 0; i < TAB_COUNT; i++) {
@@ -265,6 +277,10 @@ public class MainActivity extends Activity {
         root.addView(column, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3));
+        progressParams.gravity = Gravity.TOP;
+        root.addView(progressBar, progressParams);
 
         // 下拉刷新指示药丸
         pullIndicator = new TextView(this);
@@ -287,6 +303,7 @@ public class MainActivity extends Activity {
 
         // 悬浮胶囊底栏
         View tabBar = buildTabBar();
+        tabBarView = tabBar;
         FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
         barParams.gravity = Gravity.BOTTOM;
@@ -311,11 +328,40 @@ public class MainActivity extends Activity {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             showPageMenu();
         });
+        fabView = fab;
         FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(52), dp(52));
         fabParams.gravity = Gravity.BOTTOM | Gravity.END;
         fabParams.rightMargin = dp(20);
         fabParams.bottomMargin = dp(92);
         root.addView(fab, fabParams);
+
+        // 系统栏高度适配：网页滚到状态栏/导航栏底下，初始内容不被遮挡
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            for (WebView webView : webViews) {
+                if (webView != null) {
+                    webView.setPadding(0, top, 0, dp(92) + bottom);
+                }
+            }
+            FrameLayout.LayoutParams pp =
+                    (FrameLayout.LayoutParams) progressBar.getLayoutParams();
+            pp.topMargin = top;
+            progressBar.setLayoutParams(pp);
+            FrameLayout.LayoutParams pullLp =
+                    (FrameLayout.LayoutParams) pullIndicator.getLayoutParams();
+            pullLp.topMargin = dp(14) + top;
+            pullIndicator.setLayoutParams(pullLp);
+            FrameLayout.LayoutParams barLp =
+                    (FrameLayout.LayoutParams) tabBarView.getLayoutParams();
+            barLp.bottomMargin = dp(14) + bottom;
+            tabBarView.setLayoutParams(barLp);
+            FrameLayout.LayoutParams fabLp =
+                    (FrameLayout.LayoutParams) fabView.getLayoutParams();
+            fabLp.bottomMargin = dp(92) + bottom;
+            fabView.setLayoutParams(fabLp);
+            return insets;
+        });
 
         splash = buildSplash();
         root.addView(splash, new FrameLayout.LayoutParams(
@@ -560,7 +606,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.3");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
