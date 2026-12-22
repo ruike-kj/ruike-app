@@ -233,9 +233,14 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        int tab = tabFromIntent(intent);
-        selectTab(tab);
-        openIntentUrl(intent, tab);
+        // 桌面图标重新打开时不带 tab 参数：保持当前标签，
+        // 避免先闪上次的页面再跳回主页
+        if (intent != null && (intent.hasExtra("tab")
+                || intent.hasExtra("url"))) {
+            int tab = tabFromIntent(intent);
+            selectTab(tab);
+            openIntentUrl(intent, tab);
+        }
     }
 
     private void openIntentUrl(Intent intent, int tab) {
@@ -665,7 +670,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.3");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1209,7 +1214,7 @@ public class MainActivity extends Activity {
                 "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.4.2"};
+                "关于你睿来啦 v1.4.3"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1260,7 +1265,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.4.2")
+                                    .setTitle("你睿来啦 v1.4.3")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
