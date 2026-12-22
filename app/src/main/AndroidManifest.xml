@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="top.ruikekj.app"
-    android:versionCode="36"
-    android:versionName="1.8.3">
+    android:versionCode="37"
+    android:versionName="1.8.4">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -54,7 +54,7 @@
         <receiver
             android:name=".BlogWidget"
             android:exported="true"
-            android:label="博客最新文章">
+            android:label="你睿来啦 · 博客最新文章">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
