@@ -1,0 +1,75 @@
+name: Release APK
+
+# 推 v* 标签时自动构建签名 APK 并发布 Release；
+# 也可手动触发（默认只构建验证，不发布）
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "构建后发布 Release（默认只验证签名构建）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android platform and build-tools
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+      - name: Restore signing key from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          mkdir -p signing
+          echo "$KEYSTORE_BASE64" | base64 -d > signing/release.keystore
+          printf '%s' "$KEYSTORE_PASS" > signing/keystore.pass
+      - name: Build signed APK
+        run: |
+          python3 -m pip install pillow
+          ./build.sh
+          ls -lh dist/*.apk
+          sha256sum dist/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ruikekj-signed-apk
+          path: dist/*.apk
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(grep -o 'android:versionName="[^"]*"' app/src/main/AndroidManifest.xml | head -1 | cut -d'"' -f2)"
+          TAG="v$VERSION"
+          APK="dist/ruikekj-v$VERSION.apk"
+          python3 - "$VERSION" > /tmp/notes.md <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          m = re.search(rf'^- \*\*[^*]*v{re.escape(version)}\*\*：(.+)$', text, re.M)
+          body = m.group(1).strip() if m else f'你睿来啦 v{version}'
+          print(body)
+          print()
+          print(f'安装：下载下面的 ruikekj-v{version}.apk 覆盖安装；装了旧版打开 App 也会收到更新弹窗。')
+          PY
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "你睿来啦 $TAG" \
+              --notes-file /tmp/notes.md \
+              --latest
+          fi
