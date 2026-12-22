@@ -115,6 +115,7 @@ public class MainActivity extends Activity {
     private View tabBarView;
     private LinearLayout contentColumn;
     private BlogReaderView blogNativeView;
+    private NavView navNativeView;
     private int statusInsetPx;
     private int navInsetPx;
     private View fabView;
@@ -283,7 +284,7 @@ public class MainActivity extends Activity {
 
         FrameLayout content = new FrameLayout(this);
         for (int i = 0; i < TAB_COUNT; i++) {
-            if (i == 1) continue; // 博客标签只有原生视图，没有 WebView
+            if (i == 1 || i == 2) continue; // 博客/导航只有原生视图，没有 WebView
             webViews[i] = createWebView(i);
             webViews[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             content.addView(webViews[i], new FrameLayout.LayoutParams(
@@ -298,6 +299,11 @@ public class MainActivity extends Activity {
                 });
         blogNativeView.setVisibility(View.GONE);
         content.addView(blogNativeView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        navNativeView = new NavView(this);
+        navNativeView.setVisibility(View.GONE);
+        content.addView(navNativeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         errorOverlay = buildErrorOverlay();
@@ -381,6 +387,7 @@ public class MainActivity extends Activity {
             statusInsetPx = top;
             navInsetPx = bottom;
             blogNativeView.setTopInset(top);
+            navNativeView.setTopInset(top);
             for (WebView webView : webViews) {
                 if (webView != null) injectStatusPad(webView);
             }
@@ -463,7 +470,7 @@ public class MainActivity extends Activity {
 
     private void preloadTab(int index) {
         // 只在后台预加载网页，绝不改变当前显示的标签
-        if (index == 1) return;
+        if (index == 1 || index == 2) return;
         if (!loaded[index]) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
@@ -614,13 +621,14 @@ public class MainActivity extends Activity {
                 lastTabClicked = index;
                 if (doubleTap) {
                     if (index == 1) blogNativeView.scrollTop();
+                    else if (index == 2) navNativeView.scrollTop();
                     else webViews[index].scrollTo(0, 0);
                     Toast.makeText(this, "已回到顶部", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 boolean wasCurrent = index == currentTab;
                 boolean wasLoaded = loaded[index]
-                        || (index == 1 && wasCurrent);
+                        || ((index == 1 || index == 2) && wasCurrent);
                 selectTab(index);
                 if (wasLoaded) {
                     errorOverlay.setVisibility(View.GONE);
@@ -636,6 +644,8 @@ public class MainActivity extends Activity {
                 selectTab(index);
                 if (index == 1) {
                     blogNativeView.goHome();
+                } else if (index == 2) {
+                    navNativeView.goHome();
                 } else {
                     loaded[index] = true;
                     loadFresh(webViews[index], URLS[index]);
@@ -671,7 +681,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.5");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -914,6 +924,10 @@ public class MainActivity extends Activity {
     private void reloadTab(int index) {
         if (index == 1) {
             blogNativeView.refresh();
+            return;
+        }
+        if (index == 2) {
+            navNativeView.refresh();
             return;
         }
         String url = webViews[index].getUrl();
@@ -1335,11 +1349,14 @@ public class MainActivity extends Activity {
     private void showPageMenu() {
         WebView current = webViews[currentTab];
         boolean blog = currentTab == 1;
+        boolean nav = currentTab == 2;
         String title = blog ? blogNativeView.currentTitle()
+                : nav ? navNativeView.currentTitle()
                 : current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = blog ? blogNativeView.currentUrl()
+                : nav ? navNativeView.currentUrl()
                 : current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        View shown = blog ? blogNativeView : current;
+        View shown = blog ? blogNativeView : nav ? navNativeView : current;
         String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
@@ -1352,10 +1369,10 @@ public class MainActivity extends Activity {
                         case 2: addFavorite(title, url); break;
                         case 3: showFavorites(); break;
                         case 4: showHistory(); break;
-                        case 5: if (blog) findInBlog(); else findInPage(current); break;
+                        case 5: if (blog) findInBlog(); else if (nav) navNativeView.goHome(); else findInPage(current); break;
                         case 6: searchBlog(); break;
-                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else readAloud(current); break;
-                        case 8: if (blog) blogNativeView.scrollTop(); else current.scrollTo(0, 0); break;
+                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else if (!nav) readAloud(current); break;
+                        case 8: if (blog) blogNativeView.scrollTop(); else if (nav) navNativeView.scrollTop(); else current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 });
@@ -1443,7 +1460,7 @@ public class MainActivity extends Activity {
     private void applyStatusIcons(int tab) {
         // 导航页顶部深色、GitHub 顶栏黑色：图标切白色；
         // 主页/博客浅色：图标深色。深色模式一律白色。
-        boolean darkTop = dark || tab == 2 || tab == 3;
+        boolean darkTop = dark || tab == 3;
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
         if (darkTop) {
@@ -1509,7 +1526,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.6.5"};
+                "关于你睿来啦 v1.7.0"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1553,7 +1570,7 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.6.5",
+                            showActionSheet("你睿来啦 v1.7.0",
                                     "主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
@@ -1835,13 +1852,13 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
-            boolean nativeBlog = i == 1;
+            boolean nativeBlog = i == 1 || i == 2;
             if (webViews[i] != null) {
                 webViews[i].setVisibility(selected && !nativeBlog
                         ? View.VISIBLE : View.GONE);
             }
             if (selected) {
-                View shown = nativeBlog ? blogNativeView : webViews[i];
+                View shown = i == 1 ? blogNativeView : i == 2 ? navNativeView : webViews[i];
                 shown.setAlpha(0f);
                 shown.setTranslationY(dp(14));
                 shown.animate().alpha(1f).translationY(0f)
@@ -1865,7 +1882,9 @@ public class MainActivity extends Activity {
         }
         blogNativeView.setVisibility(index == 1
                 ? View.VISIBLE : View.GONE);
-        if (!loaded[index] && !(index == 1)) {
+        navNativeView.setVisibility(index == 2
+                ? View.VISIBLE : View.GONE);
+        if (!loaded[index] && index != 1 && index != 2) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -1875,6 +1894,9 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (currentTab == 1
                 && blogNativeView.handleBack()) {
+            return;
+        }
+        if (currentTab == 2 && navNativeView.handleBack()) {
             return;
         }
         WebView current = webViews[currentTab];
