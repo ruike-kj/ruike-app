@@ -2,7 +2,6 @@ package top.ruikekj.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.DownloadManager;
 import android.app.job.JobInfo;
@@ -676,7 +675,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.3");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.4");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1006,22 +1005,21 @@ public class MainActivity extends Activity {
 
     private void showUpdateDialog() {
         if (isFinishing() || latestVersion == null) return;
-        new AlertDialog.Builder(this)
-                .setTitle("有新版本 v" + latestVersion)
-                .setMessage("当前版本 v" + currentVersion()
-                        + "，要现在更新吗？下载完会自动弹出安装。")
-                .setPositiveButton("立即更新", (dialog, which) -> {
-                    if (latestApkUrl != null) {
-                        startDownload(latestApkUrl, null, null,
-                                "application/vnd.android.package-archive");
-                    } else {
+        showActionSheet("有新版本 v" + latestVersion,
+                "当前版本 v" + currentVersion()
+                        + "，要现在更新吗？下载完会自动弹出安装。",
+                new String[]{"立即更新", "看发布页", "稍后"}, 0, which -> {
+                    if (which == 0) {
+                        if (latestApkUrl != null) {
+                            startDownload(latestApkUrl, null, null,
+                                    "application/vnd.android.package-archive");
+                        } else {
+                            selectTab(TAB_COUNT - 1);
+                        }
+                    } else if (which == 1) {
                         selectTab(TAB_COUNT - 1);
                     }
-                })
-                .setNeutralButton("看发布页", (dialog, which) ->
-                        selectTab(TAB_COUNT - 1))
-                .setNegativeButton("稍后", null)
-                .show();
+                });
     }
 
 
@@ -1201,6 +1199,139 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.min(maxH, dp(72) * items.length)));
         holder[0] = sheetDialog(title, scroll);
+    }
+
+    private interface TextPick { void onText(String text); }
+
+    private TextView sheetButton(String text, boolean primary) {
+        TextView button = new TextView(this);
+        button.setText(text);
+        button.setTextSize(16);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(18), dp(14), dp(18), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(primary ? colorAccent : (dark ? 0xFF232936 : 0xFFF1F4FA));
+        button.setBackground(bg);
+        button.setTextColor(primary ? Color.WHITE : colorText);
+        if (primary) button.setTypeface(Typeface.DEFAULT_BOLD);
+        return button;
+    }
+
+    /**
+     * 说明+按钮抽屉：更新提示/关于/查找控制用。第一个按钮为主按钮整行，
+     * 其余并排为次按钮；keepOpenMask 里置位的按钮点了不关抽屉（查找上一个/下一个）。
+     */
+    private void showActionSheet(String title, String message, String[] buttons,
+                                 int keepOpenMask, SheetPick pick) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        if (message != null && !message.isEmpty()) {
+            TextView body = new TextView(this);
+            body.setText(message);
+            body.setTextSize(15);
+            body.setTextColor(colorMuted);
+            body.setLineSpacing(0, 1.35f);
+            body.setPadding(0, 0, 0, dp(18));
+            content.addView(body);
+        }
+        Dialog[] holder = new Dialog[1];
+        for (int i = 0; i < buttons.length; i++) {
+            final int which = i;
+            TextView button = sheetButton(buttons[i], i == 0);
+            button.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                if ((keepOpenMask & (1 << which)) == 0 && holder[0] != null) {
+                    holder[0].dismiss();
+                }
+                pick.onPick(which);
+            });
+            if (i == 0) {
+                content.addView(button, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else if (i == 1) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = dp(10);
+                content.addView(row, rlp);
+                row.addView(button, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            } else {
+                LinearLayout row = (LinearLayout) content.getChildAt(
+                        content.getChildCount() - 1);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                blp.leftMargin = dp(10);
+                row.addView(button, blp);
+            }
+        }
+        holder[0] = sheetDialog(title, content);
+    }
+
+    /** 输入抽屉：页内查找/搜索博客用，圆角输入框+药丸按钮，打开自动弹键盘 */
+    private void showInputSheet(String title, String hint, String confirm,
+                                TextPick pick) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setSingleLine(true);
+        input.setTextSize(16);
+        input.setTextColor(colorText);
+        input.setHintTextColor(colorMuted);
+        input.setPadding(dp(18), dp(14), dp(18), dp(14));
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setCornerRadius(dp(16));
+        ibg.setColor(dark ? 0xFF232936 : 0xFFF1F4FA);
+        input.setBackground(ibg);
+        content.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Dialog[] holder = new Dialog[1];
+        Runnable submit = () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            pick.onText(input.getText().toString().trim());
+        };
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            submit.run();
+            return true;
+        });
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(14);
+        TextView cancel = sheetButton("取消", false);
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView ok = sheetButton(confirm, true);
+        ok.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            submit.run();
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        olp.leftMargin = dp(10);
+        row.addView(ok, olp);
+        content.addView(row, rlp);
+
+        holder[0] = sheetDialog(title, content);
+        Window window = holder[0].getWindow();
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams
+                    .SOFT_INPUT_STATE_VISIBLE
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        input.requestFocus();
     }
 
     // ---------- 分享 / 收藏 ----------
@@ -1385,7 +1516,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.6.3"};
+                "关于你睿来啦 v1.6.4"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1429,12 +1560,10 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.6.3")
-                                    .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
-                                            + "生命不息，折腾不止")
-                                    .setPositiveButton("好", null)
-                                    .show();
+                            showActionSheet("你睿来啦 v1.6.4",
+                                    "主页 / 博客 / 导航 / 更新四合一\n"
+                                            + "生命不息，折腾不止",
+                                    new String[]{"好"}, 0, w -> { });
                             break;
                     }
                 }, null);
@@ -1489,35 +1618,25 @@ public class MainActivity extends Activity {
     }
 
     private void findInPage(WebView view) {
-        EditText input = new EditText(this);
-        input.setHint("输入要查找的文字");
-        new AlertDialog.Builder(this)
-                .setTitle("页内查找")
-                .setView(input)
-                .setPositiveButton("查找", (d, which) -> {
-                    String keyword = input.getText().toString().trim();
-                    if (keyword.isEmpty()) return;
-                    view.setFindListener((active, total, done) -> {
-                        if (done) {
-                            Toast.makeText(this, total == 0
-                                    ? "没找到「" + keyword + "」"
-                                    : "共 " + total + " 处",
-                                    Toast.LENGTH_SHORT).show();
-                        }
+        showInputSheet("页内查找", "输入要查找的文字", "查找", keyword -> {
+            if (keyword.isEmpty()) return;
+            view.setFindListener((active, total, done) -> {
+                if (done) {
+                    Toast.makeText(this, total == 0
+                            ? "没找到「" + keyword + "」"
+                            : "共 " + total + " 处",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            view.findAllAsync(keyword);
+            // 下一个/上一个点了不关抽屉，可连续跳；关闭才清高亮
+            showActionSheet("查找：" + keyword, null,
+                    new String[]{"下一个", "上一个", "关闭"}, 0b011, which -> {
+                        if (which == 0) view.findNext(true);
+                        else if (which == 1) view.findNext(false);
+                        else view.clearMatches();
                     });
-                    view.findAllAsync(keyword);
-                    new AlertDialog.Builder(this)
-                            .setTitle("查找：" + keyword)
-                            .setPositiveButton("下一个",
-                                    (dd, w) -> view.findNext(true))
-                            .setNeutralButton("上一个",
-                                    (dd, w) -> view.findNext(false))
-                            .setNegativeButton("关闭",
-                                    (dd, w) -> view.clearMatches())
-                            .show();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        });
     }
 
 
@@ -1534,14 +1653,9 @@ public class MainActivity extends Activity {
     }
 
     private void findInBlog() {
-        EditText input = new EditText(this);
-        input.setHint(blogNativeView.isShowingArticle()
-                ? "输入要在文章里查找的文字" : "输入关键词筛选文章");
-        new AlertDialog.Builder(this)
-                .setTitle("页内查找")
-                .setView(input)
-                .setPositiveButton("查找", (d, which) -> {
-                    String keyword = input.getText().toString().trim();
+        showInputSheet("页内查找", blogNativeView.isShowingArticle()
+                ? "输入要在文章里查找的文字" : "输入关键词筛选文章", "查找",
+                keyword -> {
                     if (keyword.isEmpty()) return;
                     if (blogNativeView.isShowingArticle()) {
                         int count = blogNativeView.findInArticle(keyword);
@@ -1552,24 +1666,14 @@ public class MainActivity extends Activity {
                     } else {
                         blogNativeView.search(keyword);
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     private void searchBlog() {
-        EditText input = new EditText(this);
-        input.setHint("输入关键词搜索博客文章");
-        new AlertDialog.Builder(this)
-                .setTitle("搜索博客")
-                .setView(input)
-                .setPositiveButton("搜索", (d, which) -> {
-                    String keyword = input.getText().toString().trim();
-                    selectTab(1);
-                    blogNativeView.search(keyword);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        showInputSheet("搜索博客", "输入关键词搜索博客文章", "搜索", keyword -> {
+            selectTab(1);
+            blogNativeView.search(keyword);
+        });
     }
 
     private void readAloudText(String rawText) {
