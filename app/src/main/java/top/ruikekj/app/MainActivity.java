@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
         return webView;
     }
 
-    /** App 内下载（带登录 Cookie，私有仓库的 Release 附件也能下），APK 下完直接弹安装。 */
+    /** App 内下载（带登录 Cookie，Release 附件直接下载），APK 下完直接弹安装。 */
     private void startDownload(String url, String userAgent,
                                String contentDisposition, String mimeType) {
         try {
