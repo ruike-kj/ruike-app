@@ -2,8 +2,6 @@ package top.ruikekj.app;
 
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -18,7 +16,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -36,10 +33,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * 原生导航视图：数据走 iLinks 公开接口实时拉取，
@@ -203,6 +196,20 @@ public class NavView extends FrameLayout {
         search.setTextColor(colorText);
         search.setHintTextColor(colorMuted);
         search.setSingleLine(true);
+        search.setFocusable(true);
+        search.setFocusableInTouchMode(true);
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnClickListener(v -> {
+            search.requestFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getContext()
+                            .getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(search,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setCornerRadius(dp(999));
         searchBg.setColor(colorCard);
@@ -323,19 +330,7 @@ public class NavView extends FrameLayout {
                     circle.setShape(GradientDrawable.OVAL);
                     circle.setColor(avatarColor(link.name));
                     icon.setBackground(circle);
-                    FrameLayout iconBox = new FrameLayout(getContext());
-                    iconBox.addView(icon, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT));
-                    ImageView favicon = new ImageView(getContext());
-                    favicon.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    favicon.setVisibility(View.GONE);
-                    FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
-                            dp(40), dp(40));
-                    flp.gravity = Gravity.CENTER;
-                    iconBox.addView(favicon, flp);
-                    cell.addView(iconBox, new LinearLayout.LayoutParams(dp(52), dp(52)));
-                    loadFavicon(link.url, favicon);
+                    cell.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(52)));
                     TextView label = text(link.name, 12, colorText, false);
                     label.setGravity(Gravity.CENTER);
                     label.setSingleLine(true);
@@ -351,81 +346,6 @@ public class NavView extends FrameLayout {
             }
             gridBox.addView(row);
         }
-    }
-
-    private static final Map<String, Bitmap> ICON_MEMORY =
-            new ConcurrentHashMap<>();
-    private static final ExecutorService ICON_POOL =
-            Executors.newFixedThreadPool(8);
-
-    private String hostOf(String url) {
-        try {
-            String host = new URL(url).getHost();
-            return host == null ? "" : host;
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private void loadFavicon(String url, ImageView target) {
-        String host = hostOf(url);
-        if (host.isEmpty()) return;
-        Bitmap cached = ICON_MEMORY.get(host);
-        if (cached != null) {
-            target.setImageBitmap(cached);
-            target.setVisibility(View.VISIBLE);
-            return;
-        }
-        target.setTag(host);
-        ICON_POOL.execute(() -> {
-            Bitmap bitmap = fetchFavicon(host);
-            if (bitmap == null) return;
-            ICON_MEMORY.put(host, bitmap);
-            target.post(() -> {
-                if (host.equals(target.getTag())) {
-                    target.setImageBitmap(bitmap);
-                    target.setVisibility(View.VISIBLE);
-                }
-            });
-        });
-    }
-
-    private Bitmap fetchFavicon(String host) {
-        java.io.File dir = new java.io.File(getContext().getCacheDir(), "favicons");
-        if (!dir.exists()) dir.mkdirs();
-        java.io.File file = new java.io.File(dir, host + ".png");
-        if (file.exists() && file.length() > 0) {
-            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
-            if (bitmap != null) return bitmap;
-        }
-        String[] sources = {
-                "https://icons.duckduckgo.com/ip3/" + host + ".ico",
-                "https://" + host + "/favicon.ico",
-                "https://www.google.com/s2/favicons?domain=" + host + "&sz=128"
-        };
-        for (String source : sources) {
-            try {
-                HttpURLConnection conn = (HttpURLConnection)
-                        new URL(source).openConnection();
-                conn.setConnectTimeout(4000);
-                conn.setReadTimeout(5000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.1");
-                if (conn.getResponseCode() != 200) continue;
-                Bitmap bitmap;
-                try (java.io.InputStream in = conn.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(in);
-                }
-                if (bitmap == null || bitmap.getWidth() < 8) continue;
-                try (java.io.FileOutputStream out =
-                             new java.io.FileOutputStream(file)) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                } catch (Exception ignored) {
-                }
-                return bitmap;
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
     }
 
     private int avatarColor(String name) {
@@ -497,7 +417,7 @@ public class NavView extends FrameLayout {
                         new URL(API_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.1");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.2");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
