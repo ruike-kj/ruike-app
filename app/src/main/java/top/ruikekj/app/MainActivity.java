@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
     private View updateDot;
     private FrameLayout splash;
     private View tabBarView;
+    private LinearLayout contentColumn;
     private View fabView;
     private boolean splashDone;
     private ValueCallback<Uri[]> filePathCallback;
@@ -261,6 +262,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(colorBg);
 
         LinearLayout column = new LinearLayout(this);
+        contentColumn = column;
         column.setOrientation(LinearLayout.VERTICAL);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -346,10 +348,18 @@ public class MainActivity extends Activity {
         // 系统栏高度适配：网页滚到状态栏/导航栏底下，初始内容不被遮挡
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
+            if (top == 0) {
+                int resId = getResources().getIdentifier(
+                        "status_bar_height", "dimen", "android");
+                if (resId > 0) top = getResources().getDimensionPixelSize(resId);
+            }
             int bottom = insets.getSystemWindowInsetBottom();
+            // 内容整体避开状态栏，避免网页顶部与时钟图标重合；
+            // 状态栏保持透明，背景色与页面衔接
+            contentColumn.setPadding(0, top, 0, 0);
             for (WebView webView : webViews) {
                 if (webView != null) {
-                    webView.setPadding(0, top, 0, dp(92) + bottom);
+                    webView.setPadding(0, 0, 0, dp(92) + bottom);
                 }
             }
             FrameLayout.LayoutParams pp =
@@ -626,7 +636,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.3.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.3.1");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1114,7 +1124,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.3.0"};
+                "关于你睿来啦 v1.3.1"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1159,7 +1169,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.3.0")
+                                    .setTitle("你睿来啦 v1.3.1")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
