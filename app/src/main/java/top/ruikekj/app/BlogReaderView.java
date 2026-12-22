@@ -20,7 +20,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -83,7 +82,6 @@ public class BlogReaderView extends FrameLayout {
         String category;
         String summary;
         String contentHtml;
-        String cover = "";
     }
 
     public BlogReaderView(android.content.Context context,
@@ -153,70 +151,6 @@ public class BlogReaderView extends FrameLayout {
         return bar;
     }
 
-    /** 渐变头图区：站名 + 副标题 + 刷新药丸 */
-    private LinearLayout heroHeader() {
-        LinearLayout hero = new LinearLayout(getContext());
-        hero.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFF8A3D, 0xFFFF5E7A, 0xFF8B5CF6});
-        g.setCornerRadii(new float[]{0, 0, 0, 0,
-                dp(28), dp(28), dp(28), dp(28)});
-        hero.setBackground(g);
-        hero.setPadding(dp(22), topInset + dp(18), dp(22), dp(22));
-
-        LinearLayout row = new LinearLayout(getContext());
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = text("你睿来啦", 26, Color.WHITE, true);
-        row.addView(name, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView refresh = text("↻ 刷新", 13, Color.WHITE, true);
-        GradientDrawable pill = new GradientDrawable();
-        pill.setCornerRadius(dp(999));
-        pill.setColor(0x33FFFFFF);
-        pill.setStroke(dp(1), 0x66FFFFFF);
-        refresh.setBackground(pill);
-        refresh.setPadding(dp(14), dp(7), dp(14), dp(7));
-        refresh.setOnClickListener(v -> loadFeed(true));
-        row.addView(refresh);
-        hero.addView(row);
-
-        TextView sub = text("生命不息，折腾不止 · 博客", 14, 0xE6FFFFFF, false);
-        sub.setPadding(0, dp(6), 0, 0);
-        hero.addView(sub);
-        return hero;
-    }
-
-    private TextView chip(String label) {
-        TextView c = text(label, 11, colorAccent, true);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(999));
-        bg.setColor(dark ? 0x33FF8A3D : 0x1AFF8A3D);
-        c.setBackground(bg);
-        c.setPadding(dp(10), dp(4), dp(10), dp(4));
-        return c;
-    }
-
-    private void loadCover(ImageView view, String url) {
-        new Thread(() -> {
-            try {
-                HttpURLConnection conn = (HttpURLConnection)
-                        new URL(url).openConnection();
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
-                Bitmap bitmap;
-                try (InputStream in = conn.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(in);
-                }
-                if (bitmap != null) {
-                    post(() -> view.setImageBitmap(bitmap));
-                }
-            } catch (Exception ignored) {
-            }
-        }).start();
-    }
-
     private void showList() {
         showingArticle = false;
         currentPost = null;
@@ -226,13 +160,18 @@ public class BlogReaderView extends FrameLayout {
         LinearLayout column = new LinearLayout(getContext());
         column.setOrientation(LinearLayout.VERTICAL);
 
-        column.addView(heroHeader());
+        LinearLayout bar = header(embedded ? "博客" : "博客 · 原生阅读", false);
+        TextView refresh = text("刷新", 15, colorAccent, false);
+        refresh.setPadding(dp(10), dp(6), dp(2), dp(6));
+        refresh.setOnClickListener(v -> loadFeed(true));
+        bar.addView(refresh);
+        column.addView(bar);
 
         ScrollView scroll = new ScrollView(getContext());
         scrollView = scroll;
         listBox = new LinearLayout(getContext());
         listBox.setOrientation(LinearLayout.VERTICAL);
-        listBox.setPadding(dp(16), dp(16), dp(16), embedded ? dp(110) : dp(28));
+        listBox.setPadding(dp(16), dp(4), dp(16), embedded ? dp(110) : dp(28));
         scroll.addView(listBox);
         column.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -278,37 +217,18 @@ public class BlogReaderView extends FrameLayout {
             LinearLayout card = new LinearLayout(getContext());
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(24));
+            bg.setCornerRadius(dp(18));
             bg.setColor(colorCard);
             card.setBackground(bg);
-            card.setPadding(dp(18), dp(16), dp(18), dp(18));
-            card.setElevation(dp(3));
-            card.setClipToOutline(true);
+            card.setPadding(dp(18), dp(16), dp(18), dp(16));
+            card.setElevation(dp(1));
 
-            if (!post.cover.isEmpty()) {
-                ImageView cover = new ImageView(getContext());
-                cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                GradientDrawable ph = new GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        new int[]{0xFFFFB37A, 0xFFFF8FA3});
-                cover.setBackground(ph);
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(168));
-                clp.setMargins(-dp(18), -dp(16), -dp(18), dp(14));
-                card.addView(cover, clp);
-                loadCover(cover, post.cover);
-            }
+            TextView meta = text(post.date
+                    + (post.category.isEmpty() ? "" : " · " + post.category),
+                    12, colorAccent, true);
+            card.addView(meta);
 
-            LinearLayout metaRow = new LinearLayout(getContext());
-            metaRow.setOrientation(LinearLayout.HORIZONTAL);
-            metaRow.setGravity(Gravity.CENTER_VERTICAL);
-            if (!post.category.isEmpty()) metaRow.addView(chip(post.category));
-            TextView date = text(post.date, 12, colorMuted, false);
-            date.setPadding(dp(10), 0, 0, 0);
-            metaRow.addView(date);
-            card.addView(metaRow);
-
-            TextView title = text(post.title, 19, colorText, true);
+            TextView title = text(post.title, 18, colorText, true);
             title.setLineSpacing(0, 1.25f);
             title.setPadding(0, dp(6), 0, 0);
             card.addView(title);
@@ -326,7 +246,7 @@ public class BlogReaderView extends FrameLayout {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(18);
+            lp.bottomMargin = dp(14);
             listBox.addView(card, lp);
         }
         if (shown == 0 && !posts.isEmpty()) {
@@ -354,22 +274,7 @@ public class BlogReaderView extends FrameLayout {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(20), dp(6), dp(20), embedded ? dp(120) : dp(40));
 
-        if (!post.cover.isEmpty()) {
-            ImageView cover = new ImageView(getContext());
-            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            GradientDrawable ph = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    new int[]{0xFFFFB37A, 0xFFFF8FA3});
-            ph.setCornerRadius(dp(20));
-            cover.setBackground(ph);
-            cover.setClipToOutline(true);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(200));
-            clp.bottomMargin = dp(18);
-            body.addView(cover, clp);
-            loadCover(cover, post.cover);
-        }
-        TextView title = text(post.title, 26, colorText, true);
+        TextView title = text(post.title, 24, colorText, true);
         title.setLineSpacing(0, 1.3f);
         body.addView(title);
 
@@ -447,7 +352,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.6.0");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.6.1");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
@@ -489,9 +394,6 @@ public class BlogReaderView extends FrameLayout {
             String content = tag(item, "content:encoded");
             post.contentHtml = content.isEmpty()
                     ? "<p>" + post.summary + "</p>" : unwrapCdata(content);
-            Matcher img = Pattern.compile("<img[^>]+src=\"([^\"]+)\"")
-                    .matcher(post.contentHtml);
-            if (img.find()) post.cover = img.group(1);
             if (!post.title.isEmpty()) parsed.add(post);
         }
         if (!parsed.isEmpty()) {
