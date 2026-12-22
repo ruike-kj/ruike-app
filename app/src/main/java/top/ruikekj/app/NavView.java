@@ -118,6 +118,19 @@ public class NavView extends FrameLayout {
         loadData(false);
     }
 
+    /** 清空搜索与分类，回到全部书签首页。 */
+    public void clearSearch() {
+        if (filter.isEmpty() && selectedFolder == -1
+                && (webPage == null || webPage.getVisibility() != View.VISIBLE)) {
+            return;
+        }
+        filter = "";
+        selectedFolder = -1;
+        buildList();
+        renderChips();
+        renderGrid();
+    }
+
     public void goHome() {
         if (webPage != null && webPage.getVisibility() == View.VISIBLE) {
             closeWeb();
@@ -418,7 +431,7 @@ public class NavView extends FrameLayout {
                         new URL(API_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.3");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.4");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),

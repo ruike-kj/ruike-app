@@ -681,7 +681,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.3");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.4");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -927,6 +927,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (index == 2) {
+            navNativeView.clearSearch();
             navNativeView.refresh();
             return;
         }
@@ -1526,7 +1527,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.7.3"};
+                "关于你睿来啦 v1.7.4"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1570,7 +1571,7 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.7.3",
+                            showActionSheet("你睿来啦 v1.7.4",
                                     "主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
