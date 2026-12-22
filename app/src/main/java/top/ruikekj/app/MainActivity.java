@@ -467,9 +467,9 @@ public class MainActivity extends Activity {
     }
 
     private void preloadTab(int index) {
-        blogNativeView.setVisibility(index == 1 && blogNativeEnabled()
-                ? View.VISIBLE : View.GONE);
-        if (!loaded[index] && !(index == 1 && blogNativeEnabled())) {
+        // 只在后台预加载网页，绝不改变当前显示的标签
+        if (index == 1 && blogNativeEnabled()) return;
+        if (!loaded[index]) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -670,7 +670,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.3");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.4");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1214,7 +1214,7 @@ public class MainActivity extends Activity {
                 "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.4.3"};
+                "关于你睿来啦 v1.4.4"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1265,7 +1265,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.4.3")
+                                    .setTitle("你睿来啦 v1.4.4")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
