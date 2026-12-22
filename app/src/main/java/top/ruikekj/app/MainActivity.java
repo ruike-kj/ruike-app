@@ -665,7 +665,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.1");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1144,10 +1144,31 @@ public class MainActivity extends Activity {
         if (statusInsetPx <= 0) return;
         int cssPx = Math.round(statusInsetPx
                 / getResources().getDisplayMetrics().density);
+        int tab = -1;
+        for (int i = 0; i < TAB_COUNT; i++) {
+            if (webViews[i] == view) tab = i;
+        }
+        String css;
+        if (tab == 2) {
+            // 导航页是 iframe 内嵌：内边距加在 iframe 上，
+            // 顶部条用导航同款背景图填充，不露白
+            css = "body{padding-top:0 !important}"
+                    + "iframe{padding-top:" + cssPx + "px !important;"
+                    + "box-sizing:border-box !important;"
+                    + "background:url(https://cdn.jsdelivr.net/gh/ruike-kj/"
+                    + "blog-images@main/2026/nav/nav-bg-mountain.jpg)"
+                    + " center top/cover no-repeat #16233f !important}";
+        } else if (tab == 3) {
+            // GitHub 页：内边距加在顶栏上，顶栏背景填满状态栏区
+            css = "body{padding-top:0 !important}"
+                    + ".Header,header{padding-top:" + cssPx + "px !important}";
+        } else {
+            css = "body{padding-top:" + cssPx + "px !important}";
+        }
         String js = "(function(){var s=document.getElementById('ruike-pad');"
                 + "if(!s){s=document.createElement('style');s.id='ruike-pad';"
                 + "document.head.appendChild(s);}"
-                + "s.textContent='body{padding-top:" + cssPx + "px !important}';})()";
+                + "s.textContent='" + css + "';})()";
         view.evaluateJavascript(js, null);
     }
 
@@ -1176,7 +1197,7 @@ public class MainActivity extends Activity {
                 "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.4.0"};
+                "关于你睿来啦 v1.4.1"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1227,7 +1248,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.4.0")
+                                    .setTitle("你睿来啦 v1.4.1")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
