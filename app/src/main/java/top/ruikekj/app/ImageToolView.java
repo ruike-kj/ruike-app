@@ -1,0 +1,753 @@
+package top.ruikekj.app;
+
+import android.app.Activity;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.ExifInterface;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 原生图片工具：压缩与格式转换，全本地运行，不走网络。
+ */
+public class ImageToolView extends ScrollView {
+
+    public interface Picker {
+        void pickImages();
+    }
+
+    private static class Item {
+        Uri uri;
+        String name = "图片";
+        long origSize;
+        int width;
+        int height;
+        Bitmap thumb;
+        byte[] result;
+        String resultName;
+        String resultMime;
+        Uri savedUri;
+        boolean keptOriginal;
+        String note = "";
+    }
+
+    private final Picker picker;
+    private final List<Item> items = new ArrayList<>();
+    private int topInset;
+
+    private final boolean dark;
+    private final int colorBg;
+    private final int colorCard;
+    private final int colorText;
+    private final int colorMuted;
+    private final int colorAccent = 0xFFFF8A3D;
+
+    private String format = "keep"; // keep/jpeg/png/webp
+    private int quality = 80;
+    private String sizeMode = "orig"; // orig/width/percent
+    private LinearLayout root;
+    private LinearLayout listBox;
+    private TextView summaryView;
+    private ProgressBar progress;
+    private EditText widthInput;
+    private EditText percentInput;
+    private EditText targetInput;
+
+    public ImageToolView(android.content.Context context, Picker picker) {
+        super(context);
+        this.picker = picker;
+        dark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        colorBg = dark ? 0xFF121212 : 0xFFF6F6F8;
+        colorCard = dark ? 0xFF1E1E22 : Color.WHITE;
+        colorText = dark ? 0xFFF2F2F2 : 0xFF1A1A1A;
+        colorMuted = dark ? 0xFF9A9AA3 : 0xFF7A7A82;
+        setBackgroundColor(colorBg);
+        setFillViewport(true);
+        build();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(getContext());
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    public void setTopInset(int inset) {
+        if (inset == topInset) return;
+        topInset = inset;
+        build();
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(radiusDp));
+        bg.setColor(color);
+        return bg;
+    }
+
+    private void build() {
+        removeAllViews();
+        root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), topInset + dp(14), dp(18), dp(110));
+        addView(root, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(text("图片工具", 22, colorText, true));
+        TextView sub = text("压缩与格式转换，全在手机本地处理，不上传",
+                13, colorMuted, false);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        root.addView(sub);
+
+        TextView pick = text("＋ 选择图片（可多选）", 16, Color.WHITE, true);
+        pick.setGravity(Gravity.CENTER);
+        pick.setBackground(rounded(colorAccent, 16));
+        pick.setPadding(0, dp(15), 0, dp(15));
+        pick.setOnClickListener(v -> picker.pickImages());
+        root.addView(pick);
+
+        // 输出格式
+        root.addView(sectionTitle("输出格式"));
+        LinearLayout formatRow = chipRow();
+        addChip(formatRow, "保持原格式", "keep".equals(format),
+                () -> { format = "keep"; build(); });
+        addChip(formatRow, "JPG", "jpeg".equals(format),
+                () -> { format = "jpeg"; build(); });
+        addChip(formatRow, "PNG", "png".equals(format),
+                () -> { format = "png"; build(); });
+        addChip(formatRow, "WebP", "webp".equals(format),
+                () -> { format = "webp"; build(); });
+        root.addView(formatRow);
+
+        // 质量
+        LinearLayout qualityHead = new LinearLayout(getContext());
+        qualityHead.setOrientation(LinearLayout.HORIZONTAL);
+        qualityHead.setPadding(0, dp(16), 0, 0);
+        TextView qTitle = text("压缩质量", 15, colorText, true);
+        qualityHead.addView(qTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView qValue = text(String.valueOf(quality), 15, colorAccent, true);
+        qualityHead.addView(qValue);
+        root.addView(qualityHead);
+        SeekBar seek = new SeekBar(getContext());
+        seek.setMax(95);
+        seek.setProgress(quality - 5);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                quality = p + 5;
+                qValue.setText(String.valueOf(quality));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        root.addView(seek);
+
+        // 尺寸
+        root.addView(sectionTitle("尺寸"));
+        LinearLayout sizeRow = chipRow();
+        addChip(sizeRow, "原尺寸", "orig".equals(sizeMode),
+                () -> { sizeMode = "orig"; build(); });
+        addChip(sizeRow, "限制宽度", "width".equals(sizeMode),
+                () -> { sizeMode = "width"; build(); });
+        addChip(sizeRow, "按百分比", "percent".equals(sizeMode),
+                () -> { sizeMode = "percent"; build(); });
+        root.addView(sizeRow);
+        if ("width".equals(sizeMode)) {
+            widthInput = numberInput("最大宽度（像素），如 1280");
+            root.addView(widthInput, inputParams());
+        } else if ("percent".equals(sizeMode)) {
+            percentInput = numberInput("缩放百分比，如 50");
+            root.addView(percentInput, inputParams());
+        }
+
+        root.addView(sectionTitle("目标大小（可选）"));
+        String oldTarget = targetInput == null ? ""
+                : targetInput.getText().toString();
+        targetInput = numberInput("压到多少 KB 以内，如 200；不填则不限制");
+        if (!oldTarget.isEmpty()) targetInput.setText(oldTarget);
+        root.addView(targetInput, inputParams());
+
+        TextView process = text("开始处理", 16, Color.WHITE, true);
+        process.setGravity(Gravity.CENTER);
+        process.setBackground(rounded(colorAccent, 16));
+        process.setPadding(0, dp(15), 0, dp(15));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        pp.topMargin = dp(18);
+        process.setOnClickListener(v -> processAll());
+        root.addView(process, pp);
+
+        progress = new ProgressBar(getContext());
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        prp.gravity = Gravity.CENTER_HORIZONTAL;
+        prp.topMargin = dp(14);
+        root.addView(progress, prp);
+
+        summaryView = text("", 13, colorMuted, false);
+        summaryView.setPadding(0, dp(14), 0, dp(4));
+        root.addView(summaryView);
+
+        listBox = new LinearLayout(getContext());
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+        renderList();
+    }
+
+    private TextView sectionTitle(String s) {
+        TextView t = text(s, 15, colorText, true);
+        t.setPadding(0, dp(16), 0, dp(8));
+        return t;
+    }
+
+    private LinearLayout chipRow() {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private void addChip(LinearLayout row, String label, boolean selected,
+                         Runnable action) {
+        TextView chip = text(label, 14,
+                selected ? Color.WHITE : colorText, selected);
+        chip.setGravity(Gravity.CENTER);
+        chip.setBackground(rounded(selected ? colorAccent : colorCard, 999));
+        chip.setPadding(dp(6), dp(9), dp(6), dp(9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(8);
+        chip.setOnClickListener(v -> action.run());
+        row.addView(chip, lp);
+    }
+
+    private EditText numberInput(String hint) {
+        EditText input = new EditText(getContext());
+        input.setHint(hint);
+        input.setTextSize(15);
+        input.setTextColor(colorText);
+        input.setHintTextColor(colorMuted);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setBackground(rounded(colorCard, 14));
+        input.setPadding(dp(16), dp(12), dp(16), dp(12));
+        return input;
+    }
+
+    private LinearLayout.LayoutParams inputParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        return lp;
+    }
+
+    public void addImages(List<Uri> uris) {
+        new Thread(() -> {
+            for (Uri uri : uris) {
+                Item item = readItem(uri);
+                if (item != null) items.add(item);
+            }
+            post(this::renderList);
+        }).start();
+    }
+
+    private Item readItem(Uri uri) {
+        try {
+            Item item = new Item();
+            item.uri = uri;
+            try (Cursor cursor = getContext().getContentResolver().query(
+                    uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                    if (nameIdx >= 0) item.name = cursor.getString(nameIdx);
+                    if (sizeIdx >= 0) item.origSize = cursor.getLong(sizeIdx);
+                }
+            }
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContext().getContentResolver()
+                    .openInputStream(uri)) {
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            item.width = bounds.outWidth;
+            item.height = bounds.outHeight;
+            int sample = 1;
+            while (Math.max(item.width, item.height) / sample > 256) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            try (InputStream in = getContext().getContentResolver()
+                    .openInputStream(uri)) {
+                item.thumb = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (item.origSize <= 0) {
+                try (InputStream in = getContext().getContentResolver()
+                        .openInputStream(uri)) {
+                    long total = 0;
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) total += n;
+                    item.origSize = total;
+                }
+            }
+            return item;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void renderList() {
+        if (listBox == null) return;
+        listBox.removeAllViews();
+        if (items.isEmpty()) {
+            TextView empty = text("还没有选择图片。也可以在相册里分享图片到「你睿来啦」直接处理。",
+                    13, colorMuted, false);
+            empty.setPadding(0, dp(10), 0, 0);
+            listBox.addView(empty);
+            summaryView.setText("");
+            return;
+        }
+        long origTotal = 0;
+        long resultTotal = 0;
+        boolean hasResult = false;
+        for (Item item : items) {
+            origTotal += item.origSize;
+            if (item.result != null) {
+                resultTotal += item.result.length;
+                hasResult = true;
+            }
+            listBox.addView(itemCard(item));
+        }
+        String summary = "共 " + items.size() + " 张，原图合计 " + human(origTotal);
+        if (hasResult) {
+            long saved = origTotal - resultTotal;
+            summary += "，处理后 " + human(resultTotal)
+                    + (saved > 0 ? "，省了 " + human(saved) : "");
+        }
+        summaryView.setText(summary);
+
+        if (hasResult) {
+            LinearLayout actions = new LinearLayout(getContext());
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setPadding(0, dp(12), 0, 0);
+            TextView saveAll = actionButton("全部保存到相册");
+            saveAll.setOnClickListener(v -> saveAll());
+            actions.addView(saveAll, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView shareAll = actionButton("全部分享");
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            slp.leftMargin = dp(10);
+            shareAll.setOnClickListener(v -> shareAll());
+            actions.addView(shareAll, slp);
+            listBox.addView(actions);
+            TextView clear = text("清空列表", 14, colorMuted, false);
+            clear.setGravity(Gravity.CENTER);
+            clear.setPadding(0, dp(14), 0, 0);
+            clear.setOnClickListener(v -> { items.clear(); renderList(); });
+            listBox.addView(clear);
+        }
+    }
+
+    private TextView actionButton(String label) {
+        TextView button = text(label, 15, colorAccent, true);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(colorCard, 14));
+        button.setPadding(0, dp(13), 0, dp(13));
+        return button;
+    }
+
+    private View itemCard(Item item) {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setBackground(rounded(colorCard, 16));
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        card.setLayoutParams(lp);
+
+        ImageView thumb = new ImageView(getContext());
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (item.thumb != null) thumb.setImageBitmap(item.thumb);
+        card.addView(thumb, new LinearLayout.LayoutParams(dp(56), dp(56)));
+
+        LinearLayout info = new LinearLayout(getContext());
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(12), 0, 0, 0);
+        TextView name = text(item.name, 14, colorText, true);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        info.addView(name);
+        String meta = item.width + "×" + item.height + " · " + human(item.origSize);
+        if (item.result != null) {
+            meta += " → " + human(item.result.length);
+            if (item.keptOriginal) meta += "（保留原图）";
+        }
+        if (!item.note.isEmpty()) meta += "\n" + item.note;
+        info.addView(text(meta, 12, colorMuted, false));
+        if (item.result != null) {
+            LinearLayout row = new LinearLayout(getContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, dp(8), 0, 0);
+            TextView save = text("保存", 14, colorAccent, true);
+            save.setPadding(0, 0, dp(22), 0);
+            save.setOnClickListener(v -> {
+                Uri uri = saveItem(item);
+                Toast.makeText(getContext(),
+                        uri != null ? "已保存到相册" : "保存失败",
+                        Toast.LENGTH_SHORT).show();
+            });
+            row.addView(save);
+            TextView share = text("分享", 14, colorAccent, true);
+            share.setPadding(0, 0, dp(22), 0);
+            share.setOnClickListener(v -> shareItem(item));
+            row.addView(share);
+            TextView remove = text("移除", 14, colorMuted, false);
+            remove.setOnClickListener(v -> { items.remove(item); renderList(); });
+            row.addView(remove);
+            info.addView(row);
+        }
+        card.addView(info, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return card;
+    }
+
+    private String human(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) {
+            return String.format(Locale.CHINA, "%.1f KB", bytes / 1024f);
+        }
+        return String.format(Locale.CHINA, "%.2f MB", bytes / 1024f / 1024f);
+    }
+
+    private int parseInt(EditText input, int fallback) {
+        if (input == null) return fallback;
+        try {
+            return Integer.parseInt(input.getText().toString().trim());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private void processAll() {
+        if (items.isEmpty()) {
+            Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int maxWidth = "width".equals(sizeMode) ? parseInt(widthInput, 0) : 0;
+        int percent = "percent".equals(sizeMode) ? parseInt(percentInput, 100) : 100;
+        int targetKb = parseInt(targetInput, 0);
+        progress.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            for (Item item : items) {
+                processItem(item, maxWidth, percent, targetKb);
+            }
+            post(() -> {
+                progress.setVisibility(View.GONE);
+                renderList();
+            });
+        }).start();
+    }
+
+    private void processItem(Item item, int maxWidth, int percent, int targetKb) {
+        item.note = "";
+        item.keptOriginal = false;
+        item.savedUri = null;
+        try {
+            String mime = getContext().getContentResolver().getType(item.uri);
+            String outFormat = format;
+            if ("keep".equals(outFormat)) {
+                if ("image/png".equals(mime)) outFormat = "png";
+                else if ("image/webp".equals(mime)) outFormat = "webp";
+                else outFormat = "jpeg";
+            }
+            // 原图已在目标内且不改格式尺寸：直接保留
+            boolean noResize = maxWidth <= 0 && percent >= 100;
+            if (targetKb > 0 && item.origSize <= targetKb * 1024L
+                    && "keep".equals(format) && noResize) {
+                item.result = readAll(item.uri);
+                item.keptOriginal = true;
+                setResultMeta(item, outFormat);
+                return;
+            }
+            Bitmap bitmap = decodeFull(item, maxWidth, percent);
+            if (bitmap == null) {
+                item.note = "这张图系统无法解码（可能是 HEIC/AVIF），已跳过";
+                item.result = null;
+                return;
+            }
+            bitmap = applyExifRotation(item.uri, bitmap);
+            int targetW = bitmap.getWidth();
+            int targetH = bitmap.getHeight();
+            if (maxWidth > 0 && targetW > maxWidth) {
+                targetH = Math.max(1, targetH * maxWidth / targetW);
+                targetW = maxWidth;
+            }
+            if (percent < 100 && percent > 0) {
+                targetW = Math.max(1, targetW * percent / 100);
+                targetH = Math.max(1, targetH * percent / 100);
+            }
+            if (targetW != bitmap.getWidth() || targetH != bitmap.getHeight()) {
+                bitmap = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true);
+            }
+            if ("jpeg".equals(outFormat) && bitmap.hasAlpha()) {
+                Bitmap flat = Bitmap.createBitmap(bitmap.getWidth(),
+                        bitmap.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(flat);
+                canvas.drawColor(Color.WHITE);
+                canvas.drawBitmap(bitmap, 0, 0, null);
+                bitmap = flat;
+            }
+            byte[] encoded = encode(bitmap, outFormat, quality, targetKb);
+            if (encoded == null) {
+                item.note = "编码失败，已跳过";
+                item.result = null;
+                return;
+            }
+            if (encoded.length >= item.origSize && "keep".equals(format)
+                    && noResize && targetKb <= 0) {
+                item.result = readAll(item.uri);
+                item.keptOriginal = true;
+                item.note = "压缩后反而更大，已保留原图";
+            } else {
+                item.result = encoded;
+            }
+            setResultMeta(item, outFormat);
+        } catch (OutOfMemoryError e) {
+            item.note = "图片太大，内存不足，已跳过";
+            item.result = null;
+        } catch (Exception e) {
+            item.note = "处理失败，已跳过";
+            item.result = null;
+        }
+    }
+
+    private void setResultMeta(Item item, String outFormat) {
+        String ext = "jpeg".equals(outFormat) ? "jpg" : outFormat;
+        item.resultMime = "image/" + outFormat;
+        String base = item.name.replaceAll("\\.[^.]+$", "");
+        item.resultName = base + "_压缩." + ext;
+    }
+
+    private Bitmap decodeFull(Item item, int maxWidth, int percent) throws Exception {
+        int limit = 4096;
+        if (maxWidth > 0) limit = Math.max(limit, maxWidth * 2);
+        int sample = 1;
+        while (Math.max(item.width, item.height) / sample > limit) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        try (InputStream in = getContext().getContentResolver()
+                .openInputStream(item.uri)) {
+            return BitmapFactory.decodeStream(in, null, opts);
+        }
+    }
+
+    private Bitmap applyExifRotation(Uri uri, Bitmap bitmap) {
+        try (InputStream in = getContext().getContentResolver()
+                .openInputStream(uri)) {
+            ExifInterface exif = new ExifInterface(in);
+            int orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL);
+            Matrix matrix = new Matrix();
+            switch (orientation) {
+                case ExifInterface.ORIENTATION_ROTATE_90:
+                    matrix.postRotate(90); break;
+                case ExifInterface.ORIENTATION_ROTATE_180:
+                    matrix.postRotate(180); break;
+                case ExifInterface.ORIENTATION_ROTATE_270:
+                    matrix.postRotate(270); break;
+                case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                    matrix.postScale(-1, 1); break;
+                case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                    matrix.postScale(1, -1); break;
+                default:
+                    return bitmap;
+            }
+            return Bitmap.createBitmap(bitmap, 0, 0,
+                    bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+        } catch (Exception e) {
+            return bitmap;
+        }
+    }
+
+    private byte[] encode(Bitmap bitmap, String outFormat, int q, int targetKb) {
+        Bitmap.CompressFormat compressFormat;
+        if ("png".equals(outFormat)) compressFormat = Bitmap.CompressFormat.PNG;
+        else if ("webp".equals(outFormat)) {
+            compressFormat = Build.VERSION.SDK_INT >= 30
+                    ? Bitmap.CompressFormat.WEBP_LOSSY
+                    : Bitmap.CompressFormat.WEBP;
+        } else compressFormat = Bitmap.CompressFormat.JPEG;
+        byte[] result = compress(bitmap, compressFormat, q);
+        if (targetKb > 0 && !"png".equals(outFormat)) {
+            int low = 5;
+            int high = q;
+            byte[] best = result;
+            while (low <= high) {
+                int mid = (low + high) / 2;
+                byte[] attempt = compress(bitmap, compressFormat, mid);
+                if (attempt.length <= targetKb * 1024L) {
+                    best = attempt;
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            result = best;
+        }
+        return result;
+    }
+
+    private byte[] compress(Bitmap bitmap,
+                            Bitmap.CompressFormat format, int q) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(format, q, out);
+        return out.toByteArray();
+    }
+
+    private byte[] readAll(Uri uri) throws Exception {
+        try (InputStream in = getContext().getContentResolver()
+                .openInputStream(uri);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private Uri saveItem(Item item) {
+        if (item.result == null) return null;
+        if (item.savedUri != null) return item.savedUri;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, item.resultName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, item.resultMime);
+                values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/你睿来啦");
+                Uri uri = getContext().getContentResolver().insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return null;
+                try (OutputStream out = getContext().getContentResolver()
+                        .openOutputStream(uri)) {
+                    out.write(item.result);
+                }
+                item.savedUri = uri;
+                return uri;
+            }
+            Activity activity = (Activity) getContext();
+            if (activity.checkSelfPermission(
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != PackageManager.PERMISSION_GRANTED) {
+                activity.requestPermissions(new String[]{
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2001);
+                Toast.makeText(getContext(), "请先允许存储权限，再点一次保存",
+                        Toast.LENGTH_LONG).show();
+                return null;
+            }
+            File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_PICTURES), "你睿来啦");
+            if (!dir.exists()) dir.mkdirs();
+            File file = new File(dir, item.resultName);
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(item.result);
+            }
+            MediaScannerConnection.scanFile(getContext(),
+                    new String[]{file.getAbsolutePath()},
+                    new String[]{item.resultMime}, null);
+            item.savedUri = Uri.fromFile(file);
+            return item.savedUri;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveAll() {
+        new Thread(() -> {
+            int ok = 0;
+            for (Item item : items) {
+                if (item.result != null && saveItem(item) != null) ok++;
+            }
+            int count = ok;
+            post(() -> Toast.makeText(getContext(),
+                    "已保存 " + count + " 张到相册", Toast.LENGTH_SHORT).show());
+        }).start();
+    }
+
+    private void shareItem(Item item) {
+        Uri uri = saveItem(item);
+        if (uri == null) {
+            Toast.makeText(getContext(), "分享失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType(item.resultMime);
+        intent.putExtra(Intent.EXTRA_STREAM, uri);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        getContext().startActivity(Intent.createChooser(intent, "分享图片"));
+    }
+
+    private void shareAll() {
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (Item item : items) {
+            if (item.result == null) continue;
+            Uri uri = saveItem(item);
+            if (uri != null) uris.add(uri);
+        }
+        if (uris.isEmpty()) return;
+        Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+        intent.setType("image/*");
+        intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        getContext().startActivity(Intent.createChooser(intent, "分享图片"));
+    }
+}

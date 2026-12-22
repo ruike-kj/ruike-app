@@ -87,11 +87,12 @@ import java.util.regex.Pattern;
  */
 public class MainActivity extends Activity {
 
-    private static final String[] TITLES = {"主页", "博客", "导航", "更新"};
+    private static final String[] TITLES = {"主页", "博客", "导航", "工具", "更新"};
     private static final String[] URLS = {
             "https://ruikekj.top/",
             "https://blog.ruikekj.top/",
             "https://links.ruikekj.top/",
+            "https://img.ruikekj.top/",
             "https://github.com/ruike-kj/ruike-app/releases/latest"
     };
     private static final int TAB_COUNT = TITLES.length;
@@ -116,6 +117,7 @@ public class MainActivity extends Activity {
     private LinearLayout contentColumn;
     private BlogReaderView blogNativeView;
     private NavView navNativeView;
+    private ImageToolView imageToolView;
     private int statusInsetPx;
     private int navInsetPx;
     private View fabView;
@@ -230,6 +232,7 @@ public class MainActivity extends Activity {
         int startTab = tabFromIntent(getIntent());
         selectTab(startTab);
         openIntentUrl(getIntent(), startTab);
+        handleShareIntent(getIntent());
         scheduleBlogWatch();
         checkForUpdate(true);
     }
@@ -240,12 +243,35 @@ public class MainActivity extends Activity {
         setIntent(intent);
         // 桌面图标重新打开时不带 tab 参数：保持当前标签，
         // 避免先闪上次的页面再跳回主页
+        if (handleShareIntent(intent)) {
+            return;
+        }
         if (intent != null && (intent.hasExtra("tab")
                 || intent.hasExtra("url"))) {
             int tab = tabFromIntent(intent);
             selectTab(tab);
             openIntentUrl(intent, tab);
         }
+    }
+
+    private boolean handleShareIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        String type = intent.getType();
+        if (type == null || !type.startsWith("image/")) return false;
+        java.util.List<Uri> uris = new java.util.ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) uris.add(uri);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            java.util.ArrayList<Uri> list =
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+        if (uris.isEmpty()) return false;
+        selectTab(3);
+        imageToolView.addImages(uris);
+        return true;
     }
 
     private void openIntentUrl(Intent intent, int tab) {
@@ -284,7 +310,7 @@ public class MainActivity extends Activity {
 
         FrameLayout content = new FrameLayout(this);
         for (int i = 0; i < TAB_COUNT; i++) {
-            if (i == 1 || i == 2) continue; // 博客/导航只有原生视图，没有 WebView
+            if (i == 1 || i == 2 || i == 3) continue; // 原生标签没有 WebView
             webViews[i] = createWebView(i);
             webViews[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             content.addView(webViews[i], new FrameLayout.LayoutParams(
@@ -304,6 +330,17 @@ public class MainActivity extends Activity {
         navNativeView = new NavView(this);
         navNativeView.setVisibility(View.GONE);
         content.addView(navNativeView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        imageToolView = new ImageToolView(this, () -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("image/*");
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick, 3001);
+        });
+        imageToolView.setVisibility(View.GONE);
+        content.addView(imageToolView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         errorOverlay = buildErrorOverlay();
@@ -388,6 +425,7 @@ public class MainActivity extends Activity {
             navInsetPx = bottom;
             blogNativeView.setTopInset(top);
             navNativeView.setTopInset(top);
+            imageToolView.setTopInset(top);
             for (WebView webView : webViews) {
                 if (webView != null) injectStatusPad(webView);
             }
@@ -470,7 +508,7 @@ public class MainActivity extends Activity {
 
     private void preloadTab(int index) {
         // 只在后台预加载网页，绝不改变当前显示的标签
-        if (index == 1 || index == 2) return;
+        if (index == 1 || index == 2 || index == 3) return;
         if (!loaded[index]) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
@@ -622,6 +660,7 @@ public class MainActivity extends Activity {
                 if (doubleTap) {
                     if (index == 1) blogNativeView.scrollTop();
                     else if (index == 2) navNativeView.scrollTop();
+                    else if (index == 3) imageToolView.scrollTo(0, 0);
                     else webViews[index].scrollTo(0, 0);
                     Toast.makeText(this, "已回到顶部", Toast.LENGTH_SHORT).show();
                     return;
@@ -647,6 +686,8 @@ public class MainActivity extends Activity {
                     blogNativeView.goHome();
                 } else if (index == 2) {
                     navNativeView.goHome();
+                } else if (index == 3) {
+                    imageToolView.scrollTo(0, 0);
                 } else {
                     loaded[index] = true;
                     loadFresh(webViews[index], URLS[index]);
@@ -682,7 +723,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.6");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.8.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -932,6 +973,9 @@ public class MainActivity extends Activity {
             navNativeView.clearSearch();
             navNativeView.refresh();
             return;
+        }
+        if (index == 3) {
+            return; // 工具页不刷新，保留已选图片
         }
         String url = webViews[index].getUrl();
         if (url != null && isOnline()) {
@@ -1353,13 +1397,16 @@ public class MainActivity extends Activity {
         WebView current = webViews[currentTab];
         boolean blog = currentTab == 1;
         boolean nav = currentTab == 2;
+        boolean tool = currentTab == 3;
         String title = blog ? blogNativeView.currentTitle()
                 : nav ? navNativeView.currentTitle()
+                : tool ? "图片工具"
                 : current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = blog ? blogNativeView.currentUrl()
                 : nav ? navNativeView.currentUrl()
+                : tool ? "https://img.ruikekj.top/"
                 : current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        View shown = blog ? blogNativeView : nav ? navNativeView : current;
+        View shown = blog ? blogNativeView : nav ? navNativeView : tool ? imageToolView : current;
         String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
@@ -1372,10 +1419,10 @@ public class MainActivity extends Activity {
                         case 2: addFavorite(title, url); break;
                         case 3: showFavorites(); break;
                         case 4: showHistory(); break;
-                        case 5: if (blog) findInBlog(); else if (nav) navNativeView.goHome(); else findInPage(current); break;
+                        case 5: if (blog) findInBlog(); else if (nav) navNativeView.goHome(); else if (!tool) findInPage(current); break;
                         case 6: searchBlog(); break;
-                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else if (!nav) readAloud(current); break;
-                        case 8: if (blog) blogNativeView.scrollTop(); else if (nav) navNativeView.scrollTop(); else current.scrollTo(0, 0); break;
+                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else if (!nav && !tool) readAloud(current); break;
+                        case 8: if (blog) blogNativeView.scrollTop(); else if (nav) navNativeView.scrollTop(); else if (tool) imageToolView.scrollTo(0, 0); else current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 });
@@ -1463,7 +1510,7 @@ public class MainActivity extends Activity {
     private void applyStatusIcons(int tab) {
         // 导航页顶部深色、GitHub 顶栏黑色：图标切白色；
         // 主页/博客浅色：图标深色。深色模式一律白色。
-        boolean darkTop = dark || tab == 3;
+        boolean darkTop = dark || tab == 4;
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
         if (darkTop) {
@@ -1491,7 +1538,7 @@ public class MainActivity extends Activity {
                     + "iframe{padding-top:" + cssPx + "px !important;"
                     + "box-sizing:border-box !important;"
                     + "background:#242c3a !important}";
-        } else if (tab == 3) {
+        } else if (tab == 4) {
             // GitHub 页：内边距加在顶栏上，顶栏背景填满状态栏区
             css = "body{padding-top:0 !important}"
                     + ".Header,header{padding-top:" + cssPx + "px !important}";
@@ -1529,7 +1576,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.7.6"};
+                "关于你睿来啦 v1.8.0"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1573,7 +1620,7 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.7.6",
+                            showActionSheet("你睿来啦 v1.8.0",
                                     "主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
@@ -1870,13 +1917,13 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
-            boolean nativeBlog = i == 1 || i == 2;
+            boolean nativeBlog = i == 1 || i == 2 || i == 3;
             if (webViews[i] != null) {
                 webViews[i].setVisibility(selected && !nativeBlog
                         ? View.VISIBLE : View.GONE);
             }
             if (selected) {
-                View shown = i == 1 ? blogNativeView : i == 2 ? navNativeView : webViews[i];
+                View shown = i == 1 ? blogNativeView : i == 2 ? navNativeView : i == 3 ? imageToolView : webViews[i];
                 shown.setAlpha(0f);
                 shown.setTranslationY(dp(14));
                 shown.animate().alpha(1f).translationY(0f)
@@ -1902,7 +1949,9 @@ public class MainActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
         navNativeView.setVisibility(index == 2
                 ? View.VISIBLE : View.GONE);
-        if (!loaded[index] && index != 1 && index != 2) {
+        imageToolView.setVisibility(index == 3
+                ? View.VISIBLE : View.GONE);
+        if (!loaded[index] && index != 1 && index != 2 && index != 3) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -1937,6 +1986,20 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 3001) {
+            if (resultCode == RESULT_OK && data != null) {
+                java.util.List<Uri> uris = new java.util.ArrayList<>();
+                if (data.getClipData() != null) {
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                        uris.add(data.getClipData().getItemAt(i).getUri());
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+                if (!uris.isEmpty()) imageToolView.addImages(uris);
+            }
+            return;
+        }
         if (requestCode != FILE_CHOOSER_REQUEST || filePathCallback == null) return;
 
         Uri[] results = null;
@@ -2045,6 +2108,16 @@ public class MainActivity extends Activity {
                 path.lineTo(8.5f * u, 15.5f * u);
                 path.lineTo(10.8f * u, 10.8f * u);
                 path.close();
+                canvas.drawPath(path, paint);
+            } else if (type == 3) { // 工具：图片
+                canvas.drawRoundRect(new RectF(3.5f * u, 5 * u, 20.5f * u, 19 * u),
+                        2.5f * u, 2.5f * u, paint);
+                canvas.drawCircle(8.5f * u, 10 * u, 1.8f * u, paint);
+                path.moveTo(4 * u, 17.5f * u);
+                path.lineTo(9.5f * u, 12.5f * u);
+                path.lineTo(13 * u, 15.5f * u);
+                path.lineTo(15.5f * u, 13.5f * u);
+                path.lineTo(20 * u, 17.5f * u);
                 canvas.drawPath(path, paint);
             } else { // 更新：下载箭头
                 path.moveTo(12 * u, 4 * u);
