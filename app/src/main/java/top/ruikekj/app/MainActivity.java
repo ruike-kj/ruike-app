@@ -289,13 +289,7 @@ public class MainActivity extends Activity {
                 new BlogReaderView.Listener() {
                     @Override
                     public void onWebVersion(String url) {
-                        settingsPrefs().edit()
-                                .putBoolean("blog_native", false).apply();
-                        selectTab(1);
-                        if (url != null) {
-                            loaded[1] = true;
-                            loadFresh(webViews[1], url);
-                        }
+                        // 博客只保留原生版，不再切网页版
                     }
 
                     @Override
@@ -670,7 +664,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.4");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1024,27 +1018,22 @@ public class MainActivity extends Activity {
         WebView current = webViews[currentTab];
         String title = current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        String[] items = {"原生博客阅读", "分享本页", "截图分享", "收藏本页",
+        String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
-                        case 0:
-                            settingsPrefs().edit()
-                                    .putBoolean("blog_native", true).apply();
-                            selectTab(1);
-                            break;
-                        case 1: shareText(title, url); break;
-                        case 2: screenshotShare(current); break;
-                        case 3: addFavorite(title, url); break;
-                        case 4: showFavorites(); break;
-                        case 5: showHistory(); break;
-                        case 6: findInPage(current); break;
-                        case 7: searchBlog(); break;
-                        case 8: readAloud(current); break;
-                        case 9: current.scrollTo(0, 0); break;
+                        case 0: shareText(title, url); break;
+                        case 1: screenshotShare(current); break;
+                        case 2: addFavorite(title, url); break;
+                        case 3: showFavorites(); break;
+                        case 4: showHistory(); break;
+                        case 5: findInPage(current); break;
+                        case 6: searchBlog(); break;
+                        case 7: readAloud(current); break;
+                        case 8: current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 })
@@ -1156,7 +1145,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean blogNativeEnabled() {
-        return settingsPrefs().getBoolean("blog_native", true);
+        return true; // 博客只保留原生版
     }
 
     private void injectStatusPad(WebView view) {
@@ -1211,10 +1200,9 @@ public class MainActivity extends Activity {
                 "无图模式（省流量）：" + (prefs.getBoolean("no_image", false) ? "开" : "关"),
                 "强制夜间模式：" + (prefs.getBoolean("force_dark", false) ? "开" : "关"),
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
-                "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.4.4"};
+                "关于你睿来啦 v1.5.0"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1251,21 +1239,15 @@ public class MainActivity extends Activity {
                             showSettings();
                             break;
                         case 4:
-                            prefs.edit().putBoolean("blog_native",
-                                    !prefs.getBoolean("blog_native", true)).apply();
-                            selectTab(currentTab);
-                            showSettings();
-                            break;
-                        case 5:
                             for (WebView w : webViews) w.clearCache(true);
                             Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show();
                             break;
-                        case 6:
+                        case 5:
                             checkForUpdate(true);
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.4.4")
+                                    .setTitle("你睿来啦 v1.5.0")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
@@ -1364,14 +1346,8 @@ public class MainActivity extends Activity {
                 .setView(input)
                 .setPositiveButton("搜索", (d, which) -> {
                     String keyword = input.getText().toString().trim();
-                    if (keyword.isEmpty()) return;
-                    try {
-                        selectTab(1);
-                        loaded[1] = true;
-                        loadFresh(webViews[1], "https://blog.ruikekj.top/?s="
-                                + URLEncoder.encode(keyword, "UTF-8"));
-                    } catch (Exception ignored) {
-                    }
+                    selectTab(1);
+                    blogNativeView.search(keyword);
                 })
                 .setNegativeButton("取消", null)
                 .show();

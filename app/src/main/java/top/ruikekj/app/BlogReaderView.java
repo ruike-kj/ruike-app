@@ -52,6 +52,7 @@ public class BlogReaderView extends FrameLayout {
     private final boolean embedded;
     private final Listener listener;
     private int topInset;
+    private String filter = "";
 
     private static final String FEED_URL = "https://blog.ruikekj.top/feed/";
 
@@ -156,14 +157,6 @@ public class BlogReaderView extends FrameLayout {
         refresh.setPadding(dp(10), dp(6), dp(2), dp(6));
         refresh.setOnClickListener(v -> loadFeed(true));
         bar.addView(refresh);
-        if (embedded) {
-            TextView web = text("网页版", 15, colorAccent, false);
-            web.setPadding(dp(10), dp(6), dp(2), dp(6));
-            web.setOnClickListener(v -> {
-                if (listener != null) listener.onWebVersion(null);
-            });
-            bar.addView(web);
-        }
         column.addView(bar);
 
         ScrollView scroll = new ScrollView(getContext());
@@ -184,10 +177,23 @@ public class BlogReaderView extends FrameLayout {
         renderCards();
     }
 
+    public void search(String keyword) {
+        filter = keyword == null ? "" : keyword.trim();
+        showList();
+    }
+
     private void renderCards() {
         if (listBox == null || showingArticle) return;
         listBox.removeAllViews();
+        int shown = 0;
         for (Post post : posts) {
+            if (!filter.isEmpty()
+                    && !post.title.contains(filter)
+                    && !post.summary.contains(filter)
+                    && !post.category.contains(filter)) {
+                continue;
+            }
+            shown++;
             LinearLayout card = new LinearLayout(getContext());
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
@@ -223,6 +229,13 @@ public class BlogReaderView extends FrameLayout {
             lp.bottomMargin = dp(14);
             listBox.addView(card, lp);
         }
+        if (shown == 0 && !posts.isEmpty()) {
+            TextView empty = text("没有找到含「" + filter + "」的文章",
+                    15, colorMuted, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(40), 0, 0);
+            listBox.addView(empty);
+        }
     }
 
     private void showArticle(Post post) {
@@ -232,12 +245,6 @@ public class BlogReaderView extends FrameLayout {
         LinearLayout column = new LinearLayout(getContext());
         column.setOrientation(LinearLayout.VERTICAL);
         LinearLayout bar = header("博客", true);
-        TextView web = text("网页版", 15, colorAccent, false);
-        web.setPadding(dp(10), dp(6), dp(2), dp(6));
-        web.setOnClickListener(v -> {
-            if (listener != null) listener.onWebVersion(post.link);
-        });
-        bar.addView(web);
         column.addView(bar);
 
         ScrollView scroll = new ScrollView(getContext());
@@ -322,7 +329,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.4.4");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.5.0");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
