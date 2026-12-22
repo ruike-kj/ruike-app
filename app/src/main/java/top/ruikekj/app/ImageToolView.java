@@ -129,6 +129,13 @@ public class ImageToolView extends ScrollView {
     }
 
     private void build() {
+        String keepWidth = widthInput == null ? ""
+                : widthInput.getText().toString();
+        String keepPercent = percentInput == null ? ""
+                : percentInput.getText().toString();
+        String keepTarget = targetInput == null ? ""
+                : targetInput.getText().toString();
+        int keepScroll = getScrollY();
         removeAllViews();
         root = new LinearLayout(getContext());
         root.setOrientation(LinearLayout.VERTICAL);
@@ -198,17 +205,17 @@ public class ImageToolView extends ScrollView {
         root.addView(sizeRow);
         if ("width".equals(sizeMode)) {
             widthInput = numberInput("最大宽度（像素），如 1280");
+            widthInput.setText(keepWidth);
             root.addView(widthInput, inputParams());
         } else if ("percent".equals(sizeMode)) {
             percentInput = numberInput("缩放百分比，如 50");
+            percentInput.setText(keepPercent);
             root.addView(percentInput, inputParams());
         }
 
         root.addView(sectionTitle("目标大小（可选）"));
-        String oldTarget = targetInput == null ? ""
-                : targetInput.getText().toString();
         targetInput = numberInput("压到多少 KB 以内，如 200；不填则不限制");
-        if (!oldTarget.isEmpty()) targetInput.setText(oldTarget);
+        targetInput.setText(keepTarget);
         root.addView(targetInput, inputParams());
 
         TextView process = text("开始处理", 16, Color.WHITE, true);
@@ -237,6 +244,7 @@ public class ImageToolView extends ScrollView {
         listBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(listBox);
         renderList();
+        post(() -> scrollTo(0, keepScroll));
     }
 
     private TextView sectionTitle(String s) {
@@ -324,6 +332,9 @@ public class ImageToolView extends ScrollView {
             try (InputStream in = getContext().getContentResolver()
                     .openInputStream(uri)) {
                 item.thumb = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (item.thumb != null) {
+                item.thumb = applyExifRotation(uri, item.thumb);
             }
             if (item.origSize <= 0) {
                 try (InputStream in = getContext().getContentResolver()
@@ -485,8 +496,9 @@ public class ImageToolView extends ScrollView {
         int percent = "percent".equals(sizeMode) ? parseInt(percentInput, 100) : 100;
         int targetKb = parseInt(targetInput, 0);
         progress.setVisibility(View.VISIBLE);
+        java.util.List<Item> snapshot = new ArrayList<>(items);
         new Thread(() -> {
-            for (Item item : items) {
+            for (Item item : snapshot) {
                 processItem(item, maxWidth, percent, targetKb);
             }
             post(() -> {
@@ -510,6 +522,14 @@ public class ImageToolView extends ScrollView {
             }
             // 原图已在目标内且不改格式尺寸：直接保留
             boolean noResize = maxWidth <= 0 && percent >= 100;
+            if ("image/gif".equals(mime) && "keep".equals(format) && noResize) {
+                item.result = readAll(item.uri);
+                item.keptOriginal = true;
+                item.resultMime = "image/gif";
+                item.resultName = item.name;
+                item.note = "GIF 保留原图（动画不丢失）";
+                return;
+            }
             if (targetKb > 0 && item.origSize <= targetKb * 1024L
                     && "keep".equals(format) && noResize) {
                 item.result = readAll(item.uri);
@@ -546,6 +566,10 @@ public class ImageToolView extends ScrollView {
                 bitmap = flat;
             }
             byte[] encoded = encode(bitmap, outFormat, quality, targetKb);
+            if (targetKb > 0 && "png".equals(outFormat)
+                    && encoded.length > targetKb * 1024L) {
+                item.note = "PNG 是无损格式，压不到目标大小，可改选 JPG/WebP";
+            }
             if (encoded == null) {
                 item.note = "编码失败，已跳过";
                 item.result = null;
@@ -579,6 +603,11 @@ public class ImageToolView extends ScrollView {
     private Bitmap decodeFull(Item item, int maxWidth, int percent) throws Exception {
         int limit = 4096;
         if (maxWidth > 0) limit = Math.max(limit, maxWidth * 2);
+        if (percent > 0 && percent < 100) {
+            // 百分比要按原图算，采样不能先把图缩过头
+            int need = Math.max(item.width, item.height) * percent / 100;
+            limit = Math.max(limit, need * 2);
+        }
         int sample = 1;
         while (Math.max(item.width, item.height) / sample > limit) sample *= 2;
         BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -704,7 +733,12 @@ public class ImageToolView extends ScrollView {
             MediaScannerConnection.scanFile(getContext(),
                     new String[]{file.getAbsolutePath()},
                     new String[]{item.resultMime}, null);
-            item.savedUri = Uri.fromFile(file);
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DATA, file.getAbsolutePath());
+            values.put(MediaStore.Images.Media.MIME_TYPE, item.resultMime);
+            Uri uri = getContext().getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            item.savedUri = uri != null ? uri : Uri.fromFile(file);
             return item.savedUri;
         } catch (Exception e) {
             return null;
@@ -712,9 +746,22 @@ public class ImageToolView extends ScrollView {
     }
 
     private void saveAll() {
+        if (Build.VERSION.SDK_INT < 29) {
+            Activity activity = (Activity) getContext();
+            if (activity.checkSelfPermission(
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != PackageManager.PERMISSION_GRANTED) {
+                activity.requestPermissions(new String[]{
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2001);
+                Toast.makeText(getContext(), "请先允许存储权限，再点一次保存",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        java.util.List<Item> snapshot = new ArrayList<>(items);
         new Thread(() -> {
             int ok = 0;
-            for (Item item : items) {
+            for (Item item : snapshot) {
                 if (item.result != null && saveItem(item) != null) ok++;
             }
             int count = ok;
