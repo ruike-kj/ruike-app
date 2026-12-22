@@ -670,7 +670,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1142,7 +1142,7 @@ public class MainActivity extends Activity {
     private void applyStatusIcons(int tab) {
         // 导航页顶部深色、GitHub 顶栏黑色：图标切白色；
         // 主页/博客浅色：图标深色。深色模式一律白色。
-        boolean darkTop = dark || tab == 2 || tab == 3;
+        boolean darkTop = dark || tab == 1 || tab == 2 || tab == 3; // 博客渐变头图
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
         if (darkTop) {
@@ -1211,7 +1211,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.5.2"};
+                "关于你睿来啦 v1.6.0"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1256,7 +1256,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.5.2")
+                                    .setTitle("你睿来啦 v1.6.0")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
