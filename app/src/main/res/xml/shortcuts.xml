@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="blog"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_blog_short"
+        android:shortcutLongLabel="@string/shortcut_blog_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="top.ruikekj.app"
+            android:targetClass="top.ruikekj.app.MainActivity">
+            <extra android:name="tab" android:value="1" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="links"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_links_short"
+        android:shortcutLongLabel="@string/shortcut_links_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="top.ruikekj.app"
+            android:targetClass="top.ruikekj.app.MainActivity">
+            <extra android:name="tab" android:value="2" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

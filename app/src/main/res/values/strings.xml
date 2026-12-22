@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">你睿来啦</string>
+    <string name="shortcut_blog_short">博客</string>
+    <string name="shortcut_blog_long">打开博客</string>
+    <string name="shortcut_links_short">导航</string>
+    <string name="shortcut_links_long">打开导航</string>
+</resources>
