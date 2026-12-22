@@ -277,10 +277,14 @@ public class MainActivity extends Activity {
     private void openIntentUrl(Intent intent, int tab) {
         if (intent == null) return;
         String url = intent.getStringExtra("url");
-        if (url != null && url.startsWith("http")) {
-            loaded[tab] = true;
-            loadFresh(webViews[tab], url);
+        if (url == null || !url.startsWith("http")) return;
+        if (tab == 1) {
+            blogNativeView.openUrlWhenReady(url);
+            return;
         }
+        if (webViews[tab] == null) return;
+        loaded[tab] = true;
+        loadFresh(webViews[tab], url);
     }
 
     private int tabFromIntent(Intent intent) {
@@ -723,7 +727,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.8.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.8.3");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1576,7 +1580,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.8.2"};
+                "关于你睿来啦 v1.8.3"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1620,8 +1624,8 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.8.2",
-                                    "主页 / 博客 / 导航 / 更新四合一\n"
+                            showActionSheet("你睿来啦 v1.8.3",
+                                    "主页 / 博客 / 导航 / 工具 / 更新五合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
                             break;
@@ -1706,7 +1710,7 @@ public class MainActivity extends Activity {
             selectTab(1);
             return;
         }
-        int tab = currentTab == 1 ? 0 : currentTab;
+        int tab = (currentTab == 0 || currentTab == 4) ? currentTab : 0;
         selectTab(tab);
         loaded[tab] = true;
         loadFresh(webViews[tab], url);

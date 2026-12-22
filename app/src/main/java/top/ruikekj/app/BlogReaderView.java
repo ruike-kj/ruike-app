@@ -358,7 +358,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.2");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.3");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
@@ -405,6 +405,11 @@ public class BlogReaderView extends FrameLayout {
         if (!parsed.isEmpty()) {
             posts.clear();
             posts.addAll(parsed);
+            if (pendingOpenUrl != null) {
+                String pending = pendingOpenUrl;
+                pendingOpenUrl = null;
+                if (openUrl(pending)) return;
+            }
             renderCards();
         }
     }
@@ -468,6 +473,13 @@ public class BlogReaderView extends FrameLayout {
     }
 
     /** 收藏/历史里是博客文章链接时，在原生阅读里打开 */
+    private String pendingOpenUrl;
+
+    /** feed 还没加载完时先记下，加载完自动打开。 */
+    public void openUrlWhenReady(String url) {
+        if (!openUrl(url)) pendingOpenUrl = url;
+    }
+
     public boolean openUrl(String url) {
         if (url == null) return false;
         String target = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
