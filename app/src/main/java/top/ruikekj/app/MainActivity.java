@@ -665,7 +665,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.2");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1136,6 +1136,20 @@ public class MainActivity extends Activity {
                 settingsPrefs().getBoolean("no_image", false));
     }
 
+    private void applyStatusIcons(int tab) {
+        // 导航页顶部深色、GitHub 顶栏黑色：图标切白色；
+        // 主页/博客浅色：图标深色。深色模式一律白色。
+        boolean darkTop = dark || tab == 2 || tab == 3;
+        View decor = getWindow().getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (darkTop) {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        } else {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
     private boolean blogNativeEnabled() {
         return settingsPrefs().getBoolean("blog_native", true);
     }
@@ -1155,9 +1169,7 @@ public class MainActivity extends Activity {
             css = "body{padding-top:0 !important}"
                     + "iframe{padding-top:" + cssPx + "px !important;"
                     + "box-sizing:border-box !important;"
-                    + "background:url(https://cdn.jsdelivr.net/gh/ruike-kj/"
-                    + "blog-images@main/2026/nav/nav-bg-mountain.jpg)"
-                    + " center top/cover no-repeat #16233f !important}";
+                    + "background:#242c3a !important}";
         } else if (tab == 3) {
             // GitHub 页：内边距加在顶栏上，顶栏背景填满状态栏区
             css = "body{padding-top:0 !important}"
@@ -1197,7 +1209,7 @@ public class MainActivity extends Activity {
                 "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.4.1"};
+                "关于你睿来啦 v1.4.2"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1248,7 +1260,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.4.1")
+                                    .setTitle("你睿来啦 v1.4.2")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
@@ -1490,6 +1502,7 @@ public class MainActivity extends Activity {
 
     private void selectTab(int index) {
         currentTab = index;
+        applyStatusIcons(index);
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
