@@ -345,7 +345,7 @@ public class BlogReaderView extends FrameLayout {
                             new URL(source).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(15000);
-                    conn.setRequestProperty("User-Agent", "RuikeApp/1.8.5");
+                    conn.setRequestProperty("User-Agent", "RuikeApp/1.8.6");
                     Bitmap bitmap;
                     try (InputStream in = conn.getInputStream()) {
                         bitmap = BitmapFactory.decodeStream(in);
@@ -354,6 +354,11 @@ public class BlogReaderView extends FrameLayout {
                     int width = Math.min(dp(340),
                             getResources().getDisplayMetrics().widthPixels - dp(40));
                     int height = bitmap.getHeight() * width / bitmap.getWidth();
+                    // 方图/竖图别占满屏，高度封顶 240dp 等比缩小
+                    if (height > dp(240)) {
+                        width = width * dp(240) / height;
+                        height = dp(240);
+                    }
                     Bitmap scaled = Bitmap.createScaledBitmap(
                             bitmap, width, height, true);
                     BitmapDrawable drawable = new BitmapDrawable(
@@ -393,7 +398,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.5");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.6");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
