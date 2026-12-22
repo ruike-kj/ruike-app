@@ -626,7 +626,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.2.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.3.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -975,21 +975,25 @@ public class MainActivity extends Activity {
         WebView current = webViews[currentTab];
         String title = current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        String[] items = {"分享本页", "截图分享", "收藏本页", "我的收藏",
-                "浏览历史", "页内查找", "搜索博客", "朗读本页", "回到顶部", "设置"};
+        String[] items = {"原生博客阅读", "分享本页", "截图分享", "收藏本页",
+                "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
+                "回到顶部", "设置"};
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
-                        case 0: shareText(title, url); break;
-                        case 1: screenshotShare(current); break;
-                        case 2: addFavorite(title, url); break;
-                        case 3: showFavorites(); break;
-                        case 4: showHistory(); break;
-                        case 5: findInPage(current); break;
-                        case 6: searchBlog(); break;
-                        case 7: readAloud(current); break;
-                        case 8: current.scrollTo(0, 0); break;
+                        case 0:
+                            startActivity(new Intent(this, BlogActivity.class));
+                            break;
+                        case 1: shareText(title, url); break;
+                        case 2: screenshotShare(current); break;
+                        case 3: addFavorite(title, url); break;
+                        case 4: showFavorites(); break;
+                        case 5: showHistory(); break;
+                        case 6: findInPage(current); break;
+                        case 7: searchBlog(); break;
+                        case 8: readAloud(current); break;
+                        case 9: current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 })
@@ -1110,7 +1114,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.2.0"};
+                "关于你睿来啦 v1.3.0"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1155,7 +1159,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.2.0")
+                                    .setTitle("你睿来啦 v1.3.0")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)

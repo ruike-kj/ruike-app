@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="top.ruikekj.app"
-    android:versionCode="9"
-    android:versionName="1.2.0">
+    android:versionCode="10"
+    android:versionName="1.3.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -38,6 +38,10 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+        <activity
+            android:name=".BlogActivity"
+            android:exported="false"
+            android:label="博客 · 原生阅读" />
 
         <service
             android:name=".BlogCheckJobService"

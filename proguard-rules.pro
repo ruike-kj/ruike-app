@@ -2,4 +2,5 @@
 -keep class top.ruikekj.app.MainActivity { *; }
 -keep class top.ruikekj.app.BlogCheckJobService { *; }
 -keep class top.ruikekj.app.BlogWidget { *; }
+-keep class top.ruikekj.app.BlogActivity { *; }
 -dontwarn **
