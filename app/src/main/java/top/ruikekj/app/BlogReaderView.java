@@ -65,6 +65,7 @@ public class BlogReaderView extends FrameLayout {
 
     private FrameLayout root;
     private LinearLayout listBox;
+    private ScrollView scrollView;
     private ProgressBar progress;
     private final List<Post> posts = new ArrayList<>();
     private boolean showingArticle;
@@ -160,6 +161,7 @@ public class BlogReaderView extends FrameLayout {
         column.addView(bar);
 
         ScrollView scroll = new ScrollView(getContext());
+        scrollView = scroll;
         listBox = new LinearLayout(getContext());
         listBox.setOrientation(LinearLayout.VERTICAL);
         listBox.setPadding(dp(16), dp(4), dp(16), embedded ? dp(110) : dp(28));
@@ -175,6 +177,17 @@ public class BlogReaderView extends FrameLayout {
         progress.setVisibility(posts.isEmpty() ? View.VISIBLE : View.GONE);
 
         renderCards();
+    }
+
+    /** 回到博客首页：清搜索、回文章列表顶部并刷新 */
+    public void goHome() {
+        filter = "";
+        showList();
+        loadFeed(true);
+    }
+
+    public void scrollTop() {
+        if (scrollView != null) scrollView.smoothScrollTo(0, 0);
     }
 
     public void search(String keyword) {
@@ -248,6 +261,7 @@ public class BlogReaderView extends FrameLayout {
         column.addView(bar);
 
         ScrollView scroll = new ScrollView(getContext());
+        scrollView = scroll;
         LinearLayout body = new LinearLayout(getContext());
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(20), dp(6), dp(20), embedded ? dp(120) : dp(40));
@@ -329,7 +343,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.5.0");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.5.1");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),

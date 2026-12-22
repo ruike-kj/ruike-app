@@ -612,7 +612,8 @@ public class MainActivity extends Activity {
                 lastTabClickTime = now;
                 lastTabClicked = index;
                 if (doubleTap) {
-                    webViews[index].scrollTo(0, 0);
+                    if (index == 1) blogNativeView.scrollTop();
+                    else webViews[index].scrollTo(0, 0);
                     Toast.makeText(this, "已回到顶部", Toast.LENGTH_SHORT).show();
                     return;
                 }
@@ -631,8 +632,12 @@ public class MainActivity extends Activity {
             tab.setOnLongClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 selectTab(index);
-                loaded[index] = true;
-                loadFresh(webViews[index], URLS[index]);
+                if (index == 1) {
+                    blogNativeView.goHome();
+                } else {
+                    loaded[index] = true;
+                    loadFresh(webViews[index], URLS[index]);
+                }
                 Toast.makeText(this, "已回到" + TITLES[index] + "首页",
                         Toast.LENGTH_SHORT).show();
                 return true;
@@ -664,7 +669,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.1");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1202,7 +1207,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.5.0"};
+                "关于你睿来啦 v1.5.1"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1247,7 +1252,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.5.0")
+                                    .setTitle("你睿来啦 v1.5.1")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
