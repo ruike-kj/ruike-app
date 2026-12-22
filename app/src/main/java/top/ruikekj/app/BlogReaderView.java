@@ -304,17 +304,48 @@ public class BlogReaderView extends FrameLayout {
         root.addView(column);
     }
 
-    private void setHtmlWithImages(TextView view, String html) {
+    private final java.util.Map<String, BitmapDrawable> imageCache =
+            new java.util.HashMap<>();
+    private final java.util.Set<String> imageLoading =
+            new java.util.HashSet<>();
+
+    /** Html.fromHtml 不认的标签先转成它认的：列表加圆点、表格拆行、引用缩进。 */
+    private String normalizeHtml(String html) {
+        String h = html;
+        h = h.replaceAll("(?is)<li[^>]*>", "<br>• ");
+        h = h.replaceAll("(?is)</li>", "");
+        h = h.replaceAll("(?is)</?(ul|ol)[^>]*>", "<br>");
+        h = h.replaceAll("(?is)<tr[^>]*>", "<br>");
+        h = h.replaceAll("(?is)</t[dh]>", "　");
+        h = h.replaceAll("(?is)</?t(able|head|body|h|d|r)[^>]*>", "");
+        h = h.replaceAll("(?is)<blockquote[^>]*>", "<br><i>「");
+        h = h.replaceAll("(?is)</blockquote>", "」</i><br>");
+        h = h.replaceAll("(?is)<hr[^>]*>", "<br>———<br>");
+        h = h.replaceAll("(?is)<pre[^>]*>", "<br><tt>");
+        h = h.replaceAll("(?is)</pre>", "</tt><br>");
+        h = h.replaceAll("(?is)<h1[^>]*>", "<h2>");
+        h = h.replaceAll("(?is)</h1>", "</h2>");
+        return h;
+    }
+
+    private void setHtmlWithImages(TextView view, String rawHtml) {
+        String html = normalizeHtml(rawHtml);
         Html.ImageGetter getter = source -> {
+            BitmapDrawable cached = imageCache.get(source);
+            if (cached != null) return cached;
             BitmapDrawable placeholder = new BitmapDrawable(
                     getResources(), Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
-            placeholder.setBounds(0, 0, dp(320), dp(180));
+            int pw = Math.min(dp(340),
+                    getResources().getDisplayMetrics().widthPixels - dp(40));
+            placeholder.setBounds(0, 0, pw, dp(120));
+            if (!imageLoading.add(source)) return placeholder;
             new Thread(() -> {
                 try {
                     HttpURLConnection conn = (HttpURLConnection)
                             new URL(source).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(15000);
+                    conn.setRequestProperty("User-Agent", "RuikeApp/1.8.5");
                     Bitmap bitmap;
                     try (InputStream in = conn.getInputStream()) {
                         bitmap = BitmapFactory.decodeStream(in);
@@ -325,22 +356,26 @@ public class BlogReaderView extends FrameLayout {
                     int height = bitmap.getHeight() * width / bitmap.getWidth();
                     Bitmap scaled = Bitmap.createScaledBitmap(
                             bitmap, width, height, true);
+                    BitmapDrawable drawable = new BitmapDrawable(
+                            getResources(), scaled);
+                    drawable.setBounds(0, 0, width, height);
                     post(() -> {
-                        placeholder.setBounds(0, 0, width, height);
-                        // 换图后重排一次
+                        imageCache.put(source, drawable);
+                        imageLoading.remove(source);
+                        // 所有已加载图片一起重排，保留阅读位置
+                        int scrollY = scrollView == null ? 0 : scrollView.getScrollY();
                         view.setText(Html.fromHtml(html,
                                 Html.FROM_HTML_MODE_LEGACY,
                                 src -> {
-                                    if (src.equals(source)) {
-                                        BitmapDrawable d = new BitmapDrawable(
-                                                getResources(), scaled);
-                                        d.setBounds(0, 0, width, height);
-                                        return d;
-                                    }
-                                    return placeholder;
+                                    BitmapDrawable d = imageCache.get(src);
+                                    return d != null ? d : placeholder;
                                 }, null));
+                        if (scrollView != null) {
+                            scrollView.post(() -> scrollView.scrollTo(0, scrollY));
+                        }
                     });
                 } catch (Exception ignored) {
+                    post(() -> imageLoading.remove(source));
                 }
             }).start();
             return placeholder;
@@ -358,7 +393,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.4");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.5");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
