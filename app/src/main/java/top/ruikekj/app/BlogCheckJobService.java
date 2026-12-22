@@ -29,6 +29,11 @@ public class BlogCheckJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (!getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("notify_enabled", true)) {
+            jobFinished(params, false);
+            return false;
+        }
         new Thread(() -> {
             try {
                 String[] latest = fetchLatestPost();

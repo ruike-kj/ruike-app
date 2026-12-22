@@ -18,6 +18,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -32,6 +33,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
+import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -51,6 +54,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -61,6 +65,8 @@ import android.widget.Toast;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.URLEncoder;
+import java.util.Locale;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -113,6 +119,8 @@ public class MainActivity extends Activity {
     private long lastUpdateCheck;
     private long lastTabClickTime;
     private boolean suppressTabClick;
+    private TextToSpeech tts;
+    private boolean ttsReady;
     private int lastTabClicked = -1;
 
     private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
@@ -416,11 +424,23 @@ public class MainActivity extends Activity {
         return overlay;
     }
 
+    private void preloadTab(int index) {
+        if (!loaded[index]) {
+            loaded[index] = true;
+            loadFresh(webViews[index], URLS[index]);
+        }
+    }
+
     private void hideSplash() {
         if (splashDone || splash == null) return;
         splashDone = true;
         splash.animate().alpha(0f).setDuration(280)
                 .withEndAction(() -> splash.setVisibility(View.GONE)).start();
+        // 空闲时预加载博客和导航，切过去不用等
+        if (isOnline()) {
+            splash.postDelayed(() -> preloadTab(1), 700);
+            splash.postDelayed(() -> preloadTab(2), 1600);
+        }
     }
 
     private LinearLayout buildErrorOverlay() {
@@ -606,7 +626,8 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.4");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.2.0");
+        applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -649,6 +670,8 @@ public class MainActivity extends Activity {
                     progressBar.setVisibility(View.INVISIBLE);
                 }
                 CookieManager.getInstance().flush();
+                recordHistory(view);
+                applyForceDark(view);
             }
 
             @Override
@@ -952,18 +975,22 @@ public class MainActivity extends Activity {
         WebView current = webViews[currentTab];
         String title = current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        String[] items = {"分享本页", "收藏本页", "我的收藏", "回到顶部"};
+        String[] items = {"分享本页", "截图分享", "收藏本页", "我的收藏",
+                "浏览历史", "页内查找", "搜索博客", "朗读本页", "回到顶部", "设置"};
         new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        shareText(title, url);
-                    } else if (which == 1) {
-                        addFavorite(title, url);
-                    } else if (which == 2) {
-                        showFavorites();
-                    } else {
-                        current.scrollTo(0, 0);
+                    switch (which) {
+                        case 0: shareText(title, url); break;
+                        case 1: screenshotShare(current); break;
+                        case 2: addFavorite(title, url); break;
+                        case 3: showFavorites(); break;
+                        case 4: showHistory(); break;
+                        case 5: findInPage(current); break;
+                        case 6: searchBlog(); break;
+                        case 7: readAloud(current); break;
+                        case 8: current.scrollTo(0, 0); break;
+                        default: showSettings(); break;
                     }
                 })
                 .show();
@@ -1046,6 +1073,259 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    // ---------- 设置 / 历史 / 查找 / 朗读 ----------
+
+    private SharedPreferences settingsPrefs() {
+        return getSharedPreferences("settings", MODE_PRIVATE);
+    }
+
+    private void applyReadingSettings(WebSettings settings) {
+        settings.setTextZoom(settingsPrefs().getInt("text_zoom", 100));
+        settings.setBlockNetworkImage(
+                settingsPrefs().getBoolean("no_image", false));
+    }
+
+    private void applyForceDark(WebView view) {
+        boolean on = settingsPrefs().getBoolean("force_dark", false);
+        String js = on
+                ? "document.documentElement.style.filter='invert(1) hue-rotate(180deg)';"
+                + "document.querySelectorAll('img,video').forEach("
+                + "e=>e.style.filter='invert(1) hue-rotate(180deg)')"
+                : "document.documentElement.style.filter='';"
+                + "document.querySelectorAll('img,video').forEach("
+                + "e=>e.style.filter='')";
+        view.evaluateJavascript(js, null);
+    }
+
+    private void showSettings() {
+        SharedPreferences prefs = settingsPrefs();
+        int zoom = prefs.getInt("text_zoom", 100);
+        String zoomLabel = zoom <= 85 ? "小" : zoom <= 100 ? "标准"
+                : zoom <= 115 ? "大" : "特大";
+        String[] items = {
+                "字体大小：" + zoomLabel + "（点按切换）",
+                "无图模式（省流量）：" + (prefs.getBoolean("no_image", false) ? "开" : "关"),
+                "强制夜间模式：" + (prefs.getBoolean("force_dark", false) ? "开" : "关"),
+                "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
+                "清除网页缓存",
+                "检查更新",
+                "关于你睿来啦 v1.2.0"};
+        new AlertDialog.Builder(this)
+                .setTitle("设置")
+                .setItems(items, (dialog, which) -> {
+                    switch (which) {
+                        case 0: {
+                            int[] levels = {85, 100, 115, 130};
+                            int next = levels[0];
+                            for (int i = 0; i < levels.length; i++) {
+                                if (levels[i] == zoom) {
+                                    next = levels[(i + 1) % levels.length];
+                                }
+                            }
+                            prefs.edit().putInt("text_zoom", next).apply();
+                            for (WebView w : webViews) applyReadingSettings(w.getSettings());
+                            showSettings();
+                            break;
+                        }
+                        case 1:
+                            prefs.edit().putBoolean("no_image",
+                                    !prefs.getBoolean("no_image", false)).apply();
+                            for (WebView w : webViews) applyReadingSettings(w.getSettings());
+                            reloadTab(currentTab);
+                            showSettings();
+                            break;
+                        case 2:
+                            prefs.edit().putBoolean("force_dark",
+                                    !prefs.getBoolean("force_dark", false)).apply();
+                            applyForceDark(webViews[currentTab]);
+                            showSettings();
+                            break;
+                        case 3:
+                            prefs.edit().putBoolean("notify_enabled",
+                                    !prefs.getBoolean("notify_enabled", true)).apply();
+                            showSettings();
+                            break;
+                        case 4:
+                            for (WebView w : webViews) w.clearCache(true);
+                            Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show();
+                            break;
+                        case 5:
+                            checkForUpdate(true);
+                            break;
+                        default:
+                            new AlertDialog.Builder(this)
+                                    .setTitle("你睿来啦 v1.2.0")
+                                    .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
+                                            + "生命不息，折腾不止")
+                                    .setPositiveButton("好", null)
+                                    .show();
+                            break;
+                    }
+                })
+                .show();
+    }
+
+    private void recordHistory(WebView view) {
+        String url = view.getUrl();
+        if (url == null || !url.startsWith("http")) return;
+        String title = view.getTitle() != null ? view.getTitle() : url;
+        SharedPreferences prefs = getSharedPreferences("history", MODE_PRIVATE);
+        String old = prefs.getString("entries", "");
+        StringBuilder sb = new StringBuilder(title + "\n" + url);
+        int count = 1;
+        if (!old.isEmpty()) {
+            for (String entry : old.split("\n\n")) {
+                if (count >= 50) break;
+                if (!entry.endsWith("\n" + url)) {
+                    sb.append("\n\n").append(entry);
+                    count++;
+                }
+            }
+        }
+        prefs.edit().putString("entries", sb.toString()).apply();
+    }
+
+    private void showHistory() {
+        SharedPreferences prefs = getSharedPreferences("history", MODE_PRIVATE);
+        String raw = prefs.getString("entries", "");
+        if (raw.isEmpty()) {
+            Toast.makeText(this, "还没有浏览历史", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] entries = raw.split("\n\n");
+        String[] titles = new String[entries.length];
+        for (int i = 0; i < entries.length; i++) {
+            titles[i] = entries[i].split("\n", 2)[0];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("浏览历史")
+                .setItems(titles, (d, which) -> {
+                    String[] parts = entries[which].split("\n", 2);
+                    if (parts.length == 2) {
+                        loaded[currentTab] = true;
+                        loadFresh(webViews[currentTab], parts[1]);
+                    }
+                })
+                .setNegativeButton("清空", (d, which) -> {
+                    prefs.edit().remove("entries").apply();
+                    Toast.makeText(this, "历史已清空", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void findInPage(WebView view) {
+        EditText input = new EditText(this);
+        input.setHint("输入要查找的文字");
+        new AlertDialog.Builder(this)
+                .setTitle("页内查找")
+                .setView(input)
+                .setPositiveButton("查找", (d, which) -> {
+                    String keyword = input.getText().toString().trim();
+                    if (keyword.isEmpty()) return;
+                    view.setFindListener((active, total, done) -> {
+                        if (done) {
+                            Toast.makeText(this, total == 0
+                                    ? "没找到「" + keyword + "」"
+                                    : "共 " + total + " 处",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    view.findAllAsync(keyword);
+                    new AlertDialog.Builder(this)
+                            .setTitle("查找：" + keyword)
+                            .setPositiveButton("下一个",
+                                    (dd, w) -> view.findNext(true))
+                            .setNeutralButton("上一个",
+                                    (dd, w) -> view.findNext(false))
+                            .setNegativeButton("关闭",
+                                    (dd, w) -> view.clearMatches())
+                            .show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void searchBlog() {
+        EditText input = new EditText(this);
+        input.setHint("输入关键词搜索博客文章");
+        new AlertDialog.Builder(this)
+                .setTitle("搜索博客")
+                .setView(input)
+                .setPositiveButton("搜索", (d, which) -> {
+                    String keyword = input.getText().toString().trim();
+                    if (keyword.isEmpty()) return;
+                    try {
+                        selectTab(1);
+                        loaded[1] = true;
+                        loadFresh(webViews[1], "https://blog.ruikekj.top/?s="
+                                + URLEncoder.encode(keyword, "UTF-8"));
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void readAloud(WebView view) {
+        if (tts != null && tts.isSpeaking()) {
+            tts.stop();
+            Toast.makeText(this, "已停止朗读", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        view.evaluateJavascript(
+                "document.body ? document.body.innerText.slice(0,3000) : ''",
+                value -> {
+                    String text = value == null ? "" : value
+                            .replaceAll("^\"|\"$", "")
+                            .replace("\\n", "。")
+                            .replace("\\\"", "\"")
+                            .trim();
+                    if (text.isEmpty()) {
+                        Toast.makeText(this, "这一页没有可朗读的文字",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (tts == null) {
+                        tts = new TextToSpeech(this, status -> {
+                            ttsReady = status == TextToSpeech.SUCCESS;
+                            if (ttsReady) {
+                                tts.setLanguage(Locale.CHINA);
+                                tts.speak(text, TextToSpeech.QUEUE_FLUSH,
+                                        null, "page");
+                            } else {
+                                Toast.makeText(this, "手机没有可用的语音引擎",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    } else if (ttsReady) {
+                        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "page");
+                    }
+                    Toast.makeText(this, "开始朗读，再点一次朗读可停止",
+                            Toast.LENGTH_SHORT).show();
+                });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void screenshotShare(WebView view) {
+        try {
+            Bitmap bitmap = Bitmap.createBitmap(view.getWidth(),
+                    view.getHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(bitmap));
+            String path = MediaStore.Images.Media.insertImage(
+                    getContentResolver(), bitmap,
+                    "你睿来啦截图", view.getUrl());
+            if (path == null) throw new Exception("save failed");
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_STREAM, Uri.parse(path));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "分享截图"));
+        } catch (Exception e) {
+            Toast.makeText(this, "截图失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     // ---------- 博客新文章后台检查 ----------
 
     private void scheduleBlogWatch() {
@@ -1121,6 +1401,12 @@ public class MainActivity extends Activity {
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
             webViews[i].setVisibility(selected ? View.VISIBLE : View.GONE);
+            if (selected) {
+                webViews[i].setAlpha(0f);
+                webViews[i].setTranslationY(dp(14));
+                webViews[i].animate().alpha(1f).translationY(0f)
+                        .setDuration(220).start();
+            }
             if (selected) {
                 webViews[i].onResume();
             } else {
@@ -1200,6 +1486,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
         try {
             unregisterReceiver(downloadReceiver);
         } catch (IllegalArgumentException ignored) {
