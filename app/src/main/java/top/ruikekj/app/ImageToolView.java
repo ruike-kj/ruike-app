@@ -397,12 +397,12 @@ public class ImageToolView extends ScrollView {
             shareAll.setOnClickListener(v -> shareAll());
             actions.addView(shareAll, slp);
             listBox.addView(actions);
-            TextView clear = text("清空列表", 14, colorMuted, false);
-            clear.setGravity(Gravity.CENTER);
-            clear.setPadding(0, dp(14), 0, 0);
-            clear.setOnClickListener(v -> { items.clear(); renderList(); });
-            listBox.addView(clear);
         }
+        TextView clear = text("清空列表", 14, colorMuted, false);
+        clear.setGravity(Gravity.CENTER);
+        clear.setPadding(0, dp(16), 0, dp(6));
+        clear.setOnClickListener(v -> { items.clear(); renderList(); });
+        listBox.addView(clear);
     }
 
     private TextView actionButton(String label) {
