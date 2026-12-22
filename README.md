@@ -1,19 +1,22 @@
 # 你睿来啦（安卓 App）
 
-个人主页 / 博客 / 导航三合一安卓壳 App，不依赖任何第三方浏览器，
+个人主页 / 博客 / 导航 / 更新四合一安卓壳 App，不依赖任何第三方浏览器，
 用系统自带 WebView 加载服务器上的三个站：
 
 - 主页 https://ruikekj.top/
 - 博客 https://blog.ruikekj.top/
 - 导航 https://links.ruikekj.top/
+- 更新 https://github.com/ruike-kj/ruike-app/releases/latest
 
 ## 功能
 
-- 底部三标签切换，各标签独立保留浏览状态和滚动位置
+- 底部四标签切换，各标签独立保留浏览状态和滚动位置
 - 所有网页链接都在 App 内打开（含 target=_blank），不跳浏览器
 - 返回键先退网页历史，再退回主页标签
 - 点底部标签刷新当前页（切换标签也会刷新）；长按标签回到该站首页
 - 长按桌面图标可直达博客 / 导航（App Shortcuts）
+- 「更新」标签直达 GitHub Release 最新版页，APK 在 App 内下载（带登录 Cookie，
+  私有仓库附件也能下），下完自动弹安装
 - 支持博客后台上传图片（文件选择器）、Cookie 登录状态保留
 - 深浅色跟随系统；断网/服务器无响应时显示重试页
 

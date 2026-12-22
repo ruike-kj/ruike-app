@@ -1,18 +1,26 @@
 package top.ruikekj.app;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.database.Cursor;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Message;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.URLUtil;
 import android.webkit.DownloadListener;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
@@ -30,31 +38,66 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 你睿来啦 — 个人主页 / 博客 / 导航三合一安卓壳。
+ * 你睿来啦 — 个人主页 / 博客 / 导航 / 更新四合一安卓壳。
  * 内容实时从服务器加载，App 本身不依赖任何第三方浏览器。
  */
 public class MainActivity extends Activity {
 
-    private static final String[] TITLES = {"主页", "博客", "导航"};
+    private static final String[] TITLES = {"主页", "博客", "导航", "更新"};
     private static final String[] URLS = {
             "https://ruikekj.top/",
             "https://blog.ruikekj.top/",
-            "https://links.ruikekj.top/"
+            "https://links.ruikekj.top/",
+            "https://github.com/ruike-kj/ruike-app/releases/latest"
     };
+    private static final int TAB_COUNT = TITLES.length;
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
-    private final WebView[] webViews = new WebView[3];
-    private final boolean[] loaded = new boolean[3];
-    private final TextView[] tabLabels = new TextView[3];
-    private final View[] tabIndicators = new View[3];
+    private final WebView[] webViews = new WebView[TAB_COUNT];
+    private final boolean[] loaded = new boolean[TAB_COUNT];
+    private final TextView[] tabLabels = new TextView[TAB_COUNT];
+    private final View[] tabIndicators = new View[TAB_COUNT];
 
     private int currentTab = 0;
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
     private ValueCallback<Uri[]> filePathCallback;
+    private final Map<Long, String> pendingDownloads = new HashMap<>();
+    private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+            String fileName = pendingDownloads.remove(id);
+            if (fileName == null) return;
+            DownloadManager manager =
+                    (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            try (Cursor cursor = manager.query(
+                    new DownloadManager.Query().setFilterById(id))) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int status = cursor.getInt(cursor.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_STATUS));
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                        Uri uri = manager.getUriForDownloadedFile(id);
+                        if (fileName.toLowerCase().endsWith(".apk") && uri != null) {
+                            installApk(uri);
+                        } else {
+                            Toast.makeText(MainActivity.this,
+                                    "下载完成：" + fileName, Toast.LENGTH_LONG).show();
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            Toast.makeText(MainActivity.this,
+                    "下载失败，请重试", Toast.LENGTH_LONG).show();
+        }
+    };
 
     private boolean dark;
     private int colorBg;
@@ -82,6 +125,13 @@ public class MainActivity extends Activity {
         }
 
         CookieManager.getInstance().setAcceptCookie(true);
+        IntentFilter downloadFilter =
+                new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(downloadReceiver, downloadFilter, RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(downloadReceiver, downloadFilter);
+        }
 
         setContentView(buildLayout());
         selectTab(tabFromIntent(getIntent()));
@@ -103,7 +153,7 @@ public class MainActivity extends Activity {
                 try { tab = Integer.parseInt(s); } catch (NumberFormatException ignored) { }
             }
         }
-        return (tab >= 0 && tab < 3) ? tab : 0;
+        return (tab >= 0 && tab < TAB_COUNT) ? tab : 0;
     }
 
     private View buildLayout() {
@@ -119,7 +169,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         FrameLayout content = new FrameLayout(this);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             webViews[i] = createWebView(i);
             webViews[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             content.addView(webViews[i], new FrameLayout.LayoutParams(
@@ -187,7 +237,7 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(colorBar);
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             final int index = i;
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.VERTICAL);
@@ -255,7 +305,7 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.0.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.0.2");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -377,22 +427,60 @@ public class MainActivity extends Activity {
             public void onDownloadStart(String url, String userAgent,
                                         String contentDisposition, String mimeType,
                                         long contentLength) {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                } catch (ActivityNotFoundException e) {
-                    Toast.makeText(MainActivity.this,
-                            "这个文件暂时下载不了", Toast.LENGTH_SHORT).show();
-                }
+                startDownload(url, userAgent, contentDisposition, mimeType);
             }
         });
 
         return webView;
     }
 
+    /** App 内下载（带登录 Cookie，私有仓库的 Release 附件也能下），APK 下完直接弹安装。 */
+    private void startDownload(String url, String userAgent,
+                               String contentDisposition, String mimeType) {
+        try {
+            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            DownloadManager.Request request =
+                    new DownloadManager.Request(Uri.parse(url));
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (cookie != null) request.addRequestHeader("Cookie", cookie);
+            if (userAgent != null) request.addRequestHeader("User-Agent", userAgent);
+            request.setTitle(fileName);
+            request.setMimeType(mimeType);
+            request.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS, fileName);
+            DownloadManager manager =
+                    (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            long id = manager.enqueue(request);
+            pendingDownloads.put(id, fileName);
+            Toast.makeText(this, "开始下载：" + fileName, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (ActivityNotFoundException ignored) {
+                Toast.makeText(this, "这个文件暂时下载不了", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void installApk(Uri uri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "下载完成，请到下载文件夹里点开安装",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void selectTab(int index) {
         currentTab = index;
         errorOverlay.setVisibility(View.GONE);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
             webViews[i].setVisibility(selected ? View.VISIBLE : View.GONE);
             if (selected) {
@@ -467,6 +555,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try {
+            unregisterReceiver(downloadReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
         for (WebView webView : webViews) {
             if (webView != null) webView.destroy();
         }
