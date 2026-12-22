@@ -618,7 +618,8 @@ public class MainActivity extends Activity {
                     return;
                 }
                 boolean wasCurrent = index == currentTab;
-                boolean wasLoaded = loaded[index];
+                boolean wasLoaded = loaded[index]
+                        || (index == 1 && wasCurrent);
                 selectTab(index);
                 if (wasLoaded) {
                     errorOverlay.setVisibility(View.GONE);
@@ -669,7 +670,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.5.2");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1021,8 +1022,12 @@ public class MainActivity extends Activity {
 
     private void showPageMenu() {
         WebView current = webViews[currentTab];
-        String title = current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
-        String url = current.getUrl() != null ? current.getUrl() : URLS[currentTab];
+        boolean blog = currentTab == 1;
+        String title = blog ? blogNativeView.currentTitle()
+                : current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
+        String url = blog ? blogNativeView.currentUrl()
+                : current.getUrl() != null ? current.getUrl() : URLS[currentTab];
+        View shown = blog ? blogNativeView : current;
         String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
@@ -1031,14 +1036,14 @@ public class MainActivity extends Activity {
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0: shareText(title, url); break;
-                        case 1: screenshotShare(current); break;
+                        case 1: screenshotShare(shown, url); break;
                         case 2: addFavorite(title, url); break;
                         case 3: showFavorites(); break;
                         case 4: showHistory(); break;
-                        case 5: findInPage(current); break;
+                        case 5: if (blog) findInBlog(); else findInPage(current); break;
                         case 6: searchBlog(); break;
-                        case 7: readAloud(current); break;
-                        case 8: current.scrollTo(0, 0); break;
+                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else readAloud(current); break;
+                        case 8: if (blog) blogNativeView.scrollTop(); else current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 })
@@ -1105,8 +1110,7 @@ public class MainActivity extends Activity {
                 .setItems(titles, (d, which) -> {
                     String[] parts = entries.get(which).split("\n", 2);
                     if (parts.length == 2) {
-                        loaded[currentTab] = true;
-                        loadFresh(webViews[currentTab], parts[1]);
+                        openSavedUrl(parts[1]);
                     }
                 })
                 .create();
@@ -1207,7 +1211,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.5.1"};
+                "关于你睿来啦 v1.5.2"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1252,7 +1256,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.5.1")
+                                    .setTitle("你睿来啦 v1.5.2")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
@@ -1300,8 +1304,7 @@ public class MainActivity extends Activity {
                 .setItems(titles, (d, which) -> {
                     String[] parts = entries[which].split("\n", 2);
                     if (parts.length == 2) {
-                        loaded[currentTab] = true;
-                        loadFresh(webViews[currentTab], parts[1]);
+                        openSavedUrl(parts[1]);
                     }
                 })
                 .setNegativeButton("清空", (d, which) -> {
@@ -1343,6 +1346,43 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+
+    /** 打开收藏/历史：博客文章走原生阅读，其余走网页标签，绝不加载到隐藏的博客 WebView */
+    private void openSavedUrl(String url) {
+        if (blogNativeView.openUrl(url)) {
+            selectTab(1);
+            return;
+        }
+        int tab = currentTab == 1 ? 0 : currentTab;
+        selectTab(tab);
+        loaded[tab] = true;
+        loadFresh(webViews[tab], url);
+    }
+
+    private void findInBlog() {
+        EditText input = new EditText(this);
+        input.setHint(blogNativeView.isShowingArticle()
+                ? "输入要在文章里查找的文字" : "输入关键词筛选文章");
+        new AlertDialog.Builder(this)
+                .setTitle("页内查找")
+                .setView(input)
+                .setPositiveButton("查找", (d, which) -> {
+                    String keyword = input.getText().toString().trim();
+                    if (keyword.isEmpty()) return;
+                    if (blogNativeView.isShowingArticle()) {
+                        int count = blogNativeView.findInArticle(keyword);
+                        Toast.makeText(this, count == 0
+                                ? "没找到「" + keyword + "」"
+                                : "共 " + count + " 处，已跳到第一处",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        blogNativeView.search(keyword);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void searchBlog() {
         EditText input = new EditText(this);
         input.setHint("输入关键词搜索博客文章");
@@ -1356,6 +1396,38 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void readAloudText(String rawText) {
+        if (tts != null && tts.isSpeaking()) {
+            tts.stop();
+            Toast.makeText(this, "已停止朗读", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String text = rawText == null ? "" : rawText.trim();
+        if (text.length() > 3000) text = text.substring(0, 3000);
+        if (text.isEmpty()) {
+            Toast.makeText(this, "这一页没有可朗读的文字",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String speak = text;
+        if (tts == null) {
+            tts = new TextToSpeech(this, status -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (ttsReady) {
+                    tts.setLanguage(Locale.CHINA);
+                    tts.speak(speak, TextToSpeech.QUEUE_FLUSH, null, "page");
+                } else {
+                    Toast.makeText(this, "手机没有可用的语音引擎",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        } else if (ttsReady) {
+            tts.speak(speak, TextToSpeech.QUEUE_FLUSH, null, "page");
+        }
+        Toast.makeText(this, "开始朗读，再点一次朗读可停止",
+                Toast.LENGTH_SHORT).show();
     }
 
     private void readAloud(WebView view) {
@@ -1398,14 +1470,14 @@ public class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    private void screenshotShare(WebView view) {
+    private void screenshotShare(View view, String description) {
         try {
             Bitmap bitmap = Bitmap.createBitmap(view.getWidth(),
                     view.getHeight(), Bitmap.Config.ARGB_8888);
             view.draw(new Canvas(bitmap));
             String path = MediaStore.Images.Media.insertImage(
                     getContentResolver(), bitmap,
-                    "你睿来啦截图", view.getUrl());
+                    "你睿来啦截图", description);
             if (path == null) throw new Exception("save failed");
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("image/*");

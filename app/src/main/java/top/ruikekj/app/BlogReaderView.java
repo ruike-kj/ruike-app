@@ -12,6 +12,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Html;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
 import android.text.method.LinkMovementMethod;
 import android.view.Gravity;
 import android.view.View;
@@ -69,6 +72,8 @@ public class BlogReaderView extends FrameLayout {
     private ProgressBar progress;
     private final List<Post> posts = new ArrayList<>();
     private boolean showingArticle;
+    private Post currentPost;
+    private TextView articleContent;
 
     private static class Post {
         String title;
@@ -148,6 +153,8 @@ public class BlogReaderView extends FrameLayout {
 
     private void showList() {
         showingArticle = false;
+        currentPost = null;
+        articleContent = null;
         root.removeAllViews();
 
         LinearLayout column = new LinearLayout(getContext());
@@ -253,6 +260,7 @@ public class BlogReaderView extends FrameLayout {
 
     private void showArticle(Post post) {
         showingArticle = true;
+        currentPost = post;
         root.removeAllViews();
 
         LinearLayout column = new LinearLayout(getContext());
@@ -277,6 +285,7 @@ public class BlogReaderView extends FrameLayout {
         body.addView(meta);
 
         TextView content = text("", 16, colorText, false);
+        articleContent = content;
         content.setLineSpacing(0, 1.65f);
         content.setMovementMethod(LinkMovementMethod.getInstance());
         content.setLinkTextColor(colorAccent);
@@ -343,7 +352,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.5.1");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.5.2");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
@@ -423,6 +432,82 @@ public class BlogReaderView extends FrameLayout {
         } catch (Exception e) {
             return "";
         }
+    }
+
+
+    public boolean isShowingArticle() {
+        return showingArticle && currentPost != null;
+    }
+
+    public String currentTitle() {
+        return isShowingArticle() ? currentPost.title : "博客";
+    }
+
+    public String currentUrl() {
+        return isShowingArticle() && currentPost.link != null
+                && !currentPost.link.isEmpty()
+                ? currentPost.link : "https://blog.ruikekj.top/";
+    }
+
+    public String currentText() {
+        if (!isShowingArticle()) {
+            StringBuilder sb = new StringBuilder("博客");
+            for (Post post : posts) {
+                sb.append("。").append(post.title);
+                if (!post.summary.isEmpty()) sb.append("。").append(post.summary);
+            }
+            return sb.toString();
+        }
+        return currentPost.title + "。" + clean(currentPost.contentHtml);
+    }
+
+    /** 收藏/历史里是博客文章链接时，在原生阅读里打开 */
+    public boolean openUrl(String url) {
+        if (url == null) return false;
+        String target = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        for (Post post : posts) {
+            String link = post.link == null ? "" : post.link;
+            String normalized = link.endsWith("/")
+                    ? link.substring(0, link.length() - 1) : link;
+            if (target.equals(normalized)) {
+                showArticle(post);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 文章页内查找：高亮全部命中并滚到第一处，返回命中数 */
+    public int findInArticle(String keyword) {
+        if (!isShowingArticle() || articleContent == null
+                || keyword == null || keyword.isEmpty()) return 0;
+        CharSequence text = articleContent.getText();
+        SpannableString spanned = new SpannableString(text);
+        String plain = text.toString();
+        int count = 0;
+        int first = -1;
+        int from = 0;
+        while (true) {
+            int at = plain.indexOf(keyword, from);
+            if (at < 0) break;
+            if (first < 0) first = at;
+            spanned.setSpan(new BackgroundColorSpan(0xFFFFD54F), at,
+                    at + keyword.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            count++;
+            from = at + keyword.length();
+        }
+        articleContent.setText(spanned);
+        if (first >= 0 && scrollView != null) {
+            final int offset = first;
+            articleContent.post(() -> {
+                if (articleContent.getLayout() == null) return;
+                int line = articleContent.getLayout().getLineForOffset(offset);
+                int y = articleContent.getLayout().getLineTop(line)
+                        + articleContent.getTop();
+                scrollView.smoothScrollTo(0, Math.max(0, y - dp(80)));
+            });
+        }
+        return count;
     }
 
     public void setTopInset(int px) {
