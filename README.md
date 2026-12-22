@@ -42,3 +42,5 @@
 
 把 APK 传到安卓手机上点开安装，第一次需要允许「未知来源」安装。
 包名 `top.ruikekj.app`，最低支持 Android 7.0。
+
+开发记录见 [CHANGELOG.md](CHANGELOG.md)。
