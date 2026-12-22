@@ -13,6 +13,7 @@ SDK="${ANDROID_SDK_ROOT:-$PWD/.tools/android-sdk}"
 BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 OUT="build"
+VERSION=$(grep -o 'android:versionName="[^"]*"' app/src/main/AndroidManifest.xml | cut -d'"' -f2)
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
@@ -39,20 +40,20 @@ cp "$OUT/unsigned.apk" "$OUT/with-dex.apk"
 
 mkdir -p dist
 if [ "${SIGN:-1}" = "0" ]; then
-  cp "$OUT/aligned.apk" dist/ruikekj-v1.0.0-unsigned.apk
-  "$BT/aapt2" dump badging dist/ruikekj-v1.0.0-unsigned.apk > "$OUT/badging.txt"
+  cp "$OUT/aligned.apk" dist/ruikekj-v$VERSION-unsigned.apk
+  "$BT/aapt2" dump badging dist/ruikekj-v$VERSION-unsigned.apk > "$OUT/badging.txt"
   head -5 "$OUT/badging.txt"
-  ls -lh dist/ruikekj-v1.0.0-unsigned.apk
+  ls -lh dist/ruikekj-v$VERSION-unsigned.apk
   exit 0
 fi
 "$BT/apksigner" sign \
   --ks signing/release.keystore \
   --ks-pass "file:signing/keystore.pass" \
   --key-pass "file:signing/keystore.pass" \
-  --out dist/ruikekj-v1.0.0.apk \
+  --out dist/ruikekj-v$VERSION.apk \
   "$OUT/aligned.apk"
 
-"$BT/apksigner" verify --verbose dist/ruikekj-v1.0.0.apk
-"$BT/aapt2" dump badging dist/ruikekj-v1.0.0.apk > "$OUT/badging.txt"
+"$BT/apksigner" verify --verbose dist/ruikekj-v$VERSION.apk
+"$BT/aapt2" dump badging dist/ruikekj-v$VERSION.apk > "$OUT/badging.txt"
 head -5 "$OUT/badging.txt"
-ls -lh dist/ruikekj-v1.0.0.apk
+ls -lh dist/ruikekj-v$VERSION.apk

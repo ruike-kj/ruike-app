@@ -211,16 +211,24 @@ public class MainActivity extends Activity {
             tab.addView(indicator, indParams);
 
             tab.setOnClickListener(v -> {
-                if (index == currentTab) {
-                    webViews[index].scrollTo(0, 0);
-                } else {
-                    selectTab(index);
+                boolean wasCurrent = index == currentTab;
+                boolean wasLoaded = loaded[index];
+                selectTab(index);
+                if (wasLoaded) {
+                    // 点标签刷新当前页（停留在正在看的页面，不跳回首页）
+                    errorOverlay.setVisibility(View.GONE);
+                    webViews[index].reload();
+                    if (wasCurrent) {
+                        Toast.makeText(this, "正在刷新" + TITLES[index],
+                                Toast.LENGTH_SHORT).show();
+                    }
                 }
             });
             tab.setOnLongClickListener(v -> {
                 selectTab(index);
                 webViews[index].loadUrl(URLS[index]);
-                Toast.makeText(this, TITLES[index] + "已刷新", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "已回到" + TITLES[index] + "首页",
+                        Toast.LENGTH_SHORT).show();
                 return true;
             });
 
@@ -247,7 +255,7 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.0.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.0.1");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {

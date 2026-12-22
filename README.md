@@ -12,7 +12,7 @@
 - 底部三标签切换，各标签独立保留浏览状态和滚动位置
 - 所有网页链接都在 App 内打开（含 target=_blank），不跳浏览器
 - 返回键先退网页历史，再退回主页标签
-- 长按底部标签刷新对应站点；点已选中的标签回到顶部
+- 点底部标签刷新当前页（切换标签也会刷新）；长按标签回到该站首页
 - 长按桌面图标可直达博客 / 导航（App Shortcuts）
 - 支持博客后台上传图片（文件选择器）、Cookie 登录状态保留
 - 深浅色跟随系统；断网/服务器无响应时显示重试页
@@ -20,7 +20,7 @@
 ## 构建
 
 不用 Gradle，`build.sh` 直接用 aapt2 + javac + d8 + apksigner 打包，
-产物 `dist/ruikekj-v1.0.0.apk`。
+产物 `dist/ruikekj-v<版本号>.apk`。
 
 需要 JDK 17 和 Android SDK（platforms/android-34、build-tools/34.0.0）。
 启动图标不存仓库里，构建时由 `tools/make-icons.py` 从博客头像生成
