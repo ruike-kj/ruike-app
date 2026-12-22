@@ -2,4 +2,4 @@
 build/
 dist/
 signing/
-app/src/main/res/mipmap-*/ic_launcher.png
+app/src/main/res/mipmap-*/ic_launcher.webp

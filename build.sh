@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if [ ! -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ]; then
+if [ ! -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp ]; then
   python3 tools/make-icons.py
 fi
 
@@ -26,17 +26,26 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
-"$JAVAC" -encoding UTF-8 -source 8 -target 8 \
+"$JAVAC" -encoding UTF-8 -source 8 -target 8 -g:none \
   -classpath "$ANDROID_JAR" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
-# shellcheck disable=SC2046
-"$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" \
-  $(find "$OUT/classes" -name '*.class')
+# 有 R8 就用 R8 缩小+混淆代码，没有则退回 d8
+R8_JAR="$SDK/cmdline-tools/latest/lib/r8.jar"
+if [ -f "$R8_JAR" ]; then
+  # shellcheck disable=SC2046
+  java -cp "$R8_JAR" com.android.tools.r8.R8 --release --lib "$ANDROID_JAR" --min-api 24 \
+    --pg-conf proguard-rules.pro --output "$OUT/dex" \
+    $(find "$OUT/classes" -name '*.class')
+else
+  # shellcheck disable=SC2046
+  "$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" \
+    $(find "$OUT/classes" -name '*.class')
+fi
 
 cp "$OUT/unsigned.apk" "$OUT/with-dex.apk"
 (cd "$OUT/dex" && zip -q ../with-dex.apk classes.dex)
-"$BT/zipalign" -p -f 4 "$OUT/with-dex.apk" "$OUT/aligned.apk"
+"$BT/zipalign" -f 4 "$OUT/with-dex.apk" "$OUT/aligned.apk"
 
 mkdir -p dist
 if [ "${SIGN:-1}" = "0" ]; then
@@ -46,7 +55,9 @@ if [ "${SIGN:-1}" = "0" ]; then
   ls -lh dist/ruikekj-v$VERSION-unsigned.apk
   exit 0
 fi
+# minSdk 24 只需 v2/v3 签名，去掉 v1 能再省几 KB
 "$BT/apksigner" sign \
+  --v1-signing-enabled false \
   --ks signing/release.keystore \
   --ks-pass "file:signing/keystore.pass" \
   --key-pass "file:signing/keystore.pass" \

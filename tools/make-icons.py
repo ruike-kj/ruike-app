@@ -27,9 +27,11 @@ def main() -> None:
     for folder, size in SIZES.items():
         out_dir = os.path.normpath(os.path.join(RES_DIR, folder))
         os.makedirs(out_dir, exist_ok=True)
+        # WebP 体积约为 PNG 的七分之一，图标是 APK 体积大头
         src.resize((size, size), Image.LANCZOS).save(
-            os.path.join(out_dir, "ic_launcher.png"))
-        print(f"{folder}/ic_launcher.png ({size}x{size})")
+            os.path.join(out_dir, "ic_launcher.webp"),
+            "WEBP", quality=90, method=6)
+        print(f"{folder}/ic_launcher.webp ({size}x{size})")
 
 
 if __name__ == "__main__":
