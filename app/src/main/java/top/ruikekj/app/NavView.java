@@ -105,6 +105,7 @@ public class NavView extends FrameLayout {
     }
 
     public void setTopInset(int inset) {
+        if (inset == topInset) return; // 键盘弹出也会触发 insets，重建会丢焦点关键盘
         topInset = inset;
         if (webPage == null || webPage.getVisibility() != View.VISIBLE) {
             buildList();
@@ -417,7 +418,7 @@ public class NavView extends FrameLayout {
                         new URL(API_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.2");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.3");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
