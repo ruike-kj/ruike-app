@@ -42,6 +42,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.ScrollView;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -116,6 +117,7 @@ public class MainActivity extends Activity {
     private LinearLayout contentColumn;
     private BlogReaderView blogNativeView;
     private int statusInsetPx;
+    private int navInsetPx;
     private View fabView;
     private boolean splashDone;
     private ValueCallback<Uri[]> filePathCallback;
@@ -382,6 +384,7 @@ public class MainActivity extends Activity {
             // 状态栏透明、网页背景延伸到顶边；靠注入网页顶部
             // 内边距避开时钟，不留白条
             statusInsetPx = top;
+            navInsetPx = bottom;
             blogNativeView.setTopInset(top);
             for (WebView webView : webViews) {
                 if (webView != null) injectStatusPad(webView);
@@ -673,7 +676,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.3");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1035,7 +1038,7 @@ public class MainActivity extends Activity {
         bg.setColor(dark ? 0xFF171B24 : 0xFFFFFFFF);
         bg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
         panel.setBackground(bg);
-        panel.setPadding(dp(22), dp(12), dp(22), dp(26));
+        panel.setPadding(dp(22), dp(12), dp(22), dp(26) + navInsetPx);
 
         View handle = new View(this);
         GradientDrawable hb = new GradientDrawable();
@@ -1066,6 +1069,17 @@ public class MainActivity extends Activity {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setWindowAnimations(android.R.style.Animation_InputMethod);
+            // 抽屉沉浸到系统导航栏：导航栏透明、抽屉背景延伸到屏幕底边
+            window.addFlags(WindowManager.LayoutParams
+                    .FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.setNavigationBarContrastEnforced(false);
+            }
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            window.getDecorView().setSystemUiVisibility(flags);
         }
         dialog.show();
         return dialog;
@@ -1371,7 +1385,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.6.2"};
+                "关于你睿来啦 v1.6.3"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1416,7 +1430,7 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.6.2")
+                                    .setTitle("你睿来啦 v1.6.3")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
