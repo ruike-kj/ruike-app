@@ -3,6 +3,7 @@ package top.ruikekj.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.DownloadManager;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
@@ -40,6 +41,8 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.ScrollView;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -670,7 +673,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.2");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -1018,6 +1021,174 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+
+    // ---------- 底部抽屉（二级页面） ----------
+
+    private interface SheetPick { void onPick(int which); }
+
+    private Dialog sheetDialog(String title, View content) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(dark ? 0xFF171B24 : 0xFFFFFFFF);
+        bg.setCornerRadii(new float[]{dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
+        panel.setBackground(bg);
+        panel.setPadding(dp(22), dp(12), dp(22), dp(26));
+
+        View handle = new View(this);
+        GradientDrawable hb = new GradientDrawable();
+        hb.setCornerRadius(dp(999));
+        hb.setColor(dark ? 0xFF3A4152 : 0xFFD8DCE6);
+        handle.setBackground(hb);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(42), dp(5));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(16);
+        panel.addView(handle, hlp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextSize(18);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setTextColor(colorText);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setPadding(0, 0, 0, dp(14));
+        panel.addView(titleView);
+        panel.addView(content);
+
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        dialog.show();
+        return dialog;
+    }
+
+    /** 图标宫格抽屉：功能菜单用 */
+    private void showGridSheet(String title, String[] items, String[] icons,
+                               SheetPick pick) {
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        Dialog[] holder = new Dialog[1];
+        int cols = 4;
+        for (int r = 0; r * cols < items.length; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < cols; c++) {
+                int i = r * cols + c;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(0, dp(10), 0, dp(10));
+                if (i < items.length) {
+                    TextView icon = new TextView(this);
+                    icon.setText(icons[i]);
+                    icon.setTextSize(21);
+                    icon.setGravity(Gravity.CENTER);
+                    GradientDrawable circle = new GradientDrawable();
+                    circle.setShape(GradientDrawable.OVAL);
+                    circle.setColor(dark ? 0xFF232936 : 0xFFF1F4FA);
+                    icon.setBackground(circle);
+                    cell.addView(icon, new LinearLayout.LayoutParams(dp(54), dp(54)));
+                    TextView label = new TextView(this);
+                    label.setText(items[i]);
+                    label.setTextSize(12);
+                    label.setTextColor(colorText);
+                    label.setGravity(Gravity.CENTER);
+                    label.setPadding(0, dp(7), 0, 0);
+                    cell.addView(label);
+                    final int which = i;
+                    cell.setOnClickListener(v -> {
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        if (holder[0] != null) holder[0].dismiss();
+                        pick.onPick(which);
+                    });
+                }
+                row.addView(cell, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            grid.addView(row);
+        }
+        holder[0] = sheetDialog(title, grid);
+    }
+
+    /** 列表抽屉：设置/收藏/历史用，可长按（longPick 可为 null） */
+    private void showListSheet(String title, String[] items, String[] icons,
+                               SheetPick pick, SheetPick longPick) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        Dialog[] holder = new Dialog[1];
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(6), dp(13), dp(6), dp(13));
+            if (icons != null) {
+                TextView icon = new TextView(this);
+                icon.setText(icons[i]);
+                icon.setTextSize(17);
+                icon.setGravity(Gravity.CENTER);
+                GradientDrawable circle = new GradientDrawable();
+                circle.setShape(GradientDrawable.OVAL);
+                circle.setColor(dark ? 0xFF232936 : 0xFFF1F4FA);
+                icon.setBackground(circle);
+                LinearLayout.LayoutParams ilp =
+                        new LinearLayout.LayoutParams(dp(42), dp(42));
+                ilp.rightMargin = dp(14);
+                row.addView(icon, ilp);
+            }
+            TextView label = new TextView(this);
+            label.setText(items[i]);
+            label.setTextSize(16);
+            label.setTextColor(colorText);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView arrow = new TextView(this);
+            arrow.setText("›");
+            arrow.setTextSize(20);
+            arrow.setTextColor(dark ? 0xFF5A6378 : 0xFFB9C0CF);
+            row.addView(arrow);
+            final int which = i;
+            row.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                if (holder[0] != null) holder[0].dismiss();
+                pick.onPick(which);
+            });
+            if (longPick != null) {
+                row.setOnLongClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    longPick.onPick(which);
+                    return true;
+                });
+            }
+            list.addView(row);
+            if (i < items.length - 1) {
+                View divider = new View(this);
+                divider.setBackgroundColor(dark ? 0xFF232936 : 0xFFF0F2F7);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+                dlp.leftMargin = icons != null ? dp(62) : dp(6);
+                list.addView(divider, dlp);
+            }
+        }
+        scroll.addView(list);
+        int maxH = getResources().getDisplayMetrics().heightPixels * 3 / 5;
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(maxH, dp(72) * items.length)));
+        holder[0] = sheetDialog(title, scroll);
+    }
+
     // ---------- 分享 / 收藏 ----------
 
     private void showPageMenu() {
@@ -1031,9 +1202,9 @@ public class MainActivity extends Activity {
         String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(items, (dialog, which) -> {
+        showGridSheet(title, items,
+                new String[]{"↗", "▣", "★", "♥", "◷", "⌕", "✎", "♪", "↑", "⚙"},
+                which -> {
                     switch (which) {
                         case 0: shareText(title, url); break;
                         case 1: screenshotShare(shown, url); break;
@@ -1046,15 +1217,12 @@ public class MainActivity extends Activity {
                         case 8: if (blog) blogNativeView.scrollTop(); else current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
-                })
-                .show();
+                });
     }
 
     private void showLinkMenu(String url) {
         String[] items = {"分享链接", "复制链接", "收藏链接"};
-        new AlertDialog.Builder(this)
-                .setTitle(url)
-                .setItems(items, (dialog, which) -> {
+        showGridSheet(url, items, new String[]{"↗", "⧉", "★"}, which -> {
                     if (which == 0) {
                         shareText(url, url);
                     } else if (which == 1) {
@@ -1065,8 +1233,7 @@ public class MainActivity extends Activity {
                     } else {
                         addFavorite(url, url);
                     }
-                })
-                .show();
+                });
     }
 
     private void shareText(String title, String url) {
@@ -1105,24 +1272,17 @@ public class MainActivity extends Activity {
         for (int i = 0; i < entries.size(); i++) {
             titles[i] = entries.get(i).split("\n", 2)[0];
         }
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("我的收藏（长按删除）")
-                .setItems(titles, (d, which) -> {
-                    String[] parts = entries.get(which).split("\n", 2);
-                    if (parts.length == 2) {
-                        openSavedUrl(parts[1]);
-                    }
-                })
-                .create();
-        dialog.show();
-        dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
+        showListSheet("我的收藏（长按删除）", titles, null, which -> {
+            String[] parts = entries.get(which).split("\n", 2);
+            if (parts.length == 2) {
+                openSavedUrl(parts[1]);
+            }
+        }, pos -> {
             Set<String> updated = new HashSet<>(
                     favoritesPrefs().getStringSet("items", new HashSet<>()));
             updated.remove(entries.get(pos));
             favoritesPrefs().edit().putStringSet("items", updated).apply();
-            dialog.dismiss();
             Toast.makeText(this, "已删除收藏", Toast.LENGTH_SHORT).show();
-            return true;
         });
     }
 
@@ -1211,10 +1371,10 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.6.1"};
-        new AlertDialog.Builder(this)
-                .setTitle("设置")
-                .setItems(items, (dialog, which) -> {
+                "关于你睿来啦 v1.6.2"};
+        showListSheet("设置", items,
+                new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
+                which -> {
                     switch (which) {
                         case 0: {
                             int[] levels = {85, 100, 115, 130};
@@ -1256,15 +1416,14 @@ public class MainActivity extends Activity {
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.6.1")
+                                    .setTitle("你睿来啦 v1.6.2")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
                                     .show();
                             break;
                     }
-                })
-                .show();
+                }, null);
     }
 
     private void recordHistory(WebView view) {
@@ -1299,19 +1458,20 @@ public class MainActivity extends Activity {
         for (int i = 0; i < entries.length; i++) {
             titles[i] = entries[i].split("\n", 2)[0];
         }
-        new AlertDialog.Builder(this)
-                .setTitle("浏览历史")
-                .setItems(titles, (d, which) -> {
-                    String[] parts = entries[which].split("\n", 2);
-                    if (parts.length == 2) {
-                        openSavedUrl(parts[1]);
-                    }
-                })
-                .setNegativeButton("清空", (d, which) -> {
-                    prefs.edit().remove("entries").apply();
-                    Toast.makeText(this, "历史已清空", Toast.LENGTH_SHORT).show();
-                })
-                .show();
+        String[] withClear = new String[titles.length + 1];
+        System.arraycopy(titles, 0, withClear, 0, titles.length);
+        withClear[titles.length] = "清空浏览历史";
+        showListSheet("浏览历史", withClear, null, which -> {
+            if (which == titles.length) {
+                prefs.edit().remove("entries").apply();
+                Toast.makeText(this, "历史已清空", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] parts = entries[which].split("\n", 2);
+            if (parts.length == 2) {
+                openSavedUrl(parts[1]);
+            }
+        }, null);
     }
 
     private void findInPage(WebView view) {
