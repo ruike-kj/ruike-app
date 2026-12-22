@@ -43,12 +43,11 @@ import java.util.regex.Pattern;
 /**
  * 原生博客阅读视图：数据走博客 RSS 全文，
  * 列表和阅读界面全部原生绘制，不经过 WebView。
- * 可嵌入主界面博客标签，也可由 BlogActivity 独立承载。
+ * 嵌入主界面博客标签。
  */
 public class BlogReaderView extends FrameLayout {
 
     public interface Listener {
-        void onWebVersion(String url);
         void onExit();
     }
 
@@ -352,7 +351,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.6.4");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.6.5");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),

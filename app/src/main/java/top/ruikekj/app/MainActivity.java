@@ -283,6 +283,7 @@ public class MainActivity extends Activity {
 
         FrameLayout content = new FrameLayout(this);
         for (int i = 0; i < TAB_COUNT; i++) {
+            if (i == 1) continue; // 博客标签只有原生视图，没有 WebView
             webViews[i] = createWebView(i);
             webViews[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             content.addView(webViews[i], new FrameLayout.LayoutParams(
@@ -291,11 +292,6 @@ public class MainActivity extends Activity {
         }
         blogNativeView = new BlogReaderView(this, true,
                 new BlogReaderView.Listener() {
-                    @Override
-                    public void onWebVersion(String url) {
-                        // 博客只保留原生版，不再切网页版
-                    }
-
                     @Override
                     public void onExit() {
                     }
@@ -467,7 +463,7 @@ public class MainActivity extends Activity {
 
     private void preloadTab(int index) {
         // 只在后台预加载网页，绝不改变当前显示的标签
-        if (index == 1 && blogNativeEnabled()) return;
+        if (index == 1) return;
         if (!loaded[index]) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
@@ -675,7 +671,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.4");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.6.5");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -916,7 +912,7 @@ public class MainActivity extends Activity {
     }
 
     private void reloadTab(int index) {
-        if (index == 1 && blogNativeEnabled()) {
+        if (index == 1) {
             blogNativeView.refresh();
             return;
         }
@@ -1458,9 +1454,6 @@ public class MainActivity extends Activity {
         decor.setSystemUiVisibility(flags);
     }
 
-    private boolean blogNativeEnabled() {
-        return true; // 博客只保留原生版
-    }
 
     private void injectStatusPad(WebView view) {
         if (statusInsetPx <= 0) return;
@@ -1516,7 +1509,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.6.4"};
+                "关于你睿来啦 v1.6.5"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1530,21 +1523,21 @@ public class MainActivity extends Activity {
                                 }
                             }
                             prefs.edit().putInt("text_zoom", next).apply();
-                            for (WebView w : webViews) applyReadingSettings(w.getSettings());
+                            for (WebView w : webViews) if (w != null) applyReadingSettings(w.getSettings());
                             showSettings();
                             break;
                         }
                         case 1:
                             prefs.edit().putBoolean("no_image",
                                     !prefs.getBoolean("no_image", false)).apply();
-                            for (WebView w : webViews) applyReadingSettings(w.getSettings());
+                            for (WebView w : webViews) if (w != null) applyReadingSettings(w.getSettings());
                             reloadTab(currentTab);
                             showSettings();
                             break;
                         case 2:
                             prefs.edit().putBoolean("force_dark",
                                     !prefs.getBoolean("force_dark", false)).apply();
-                            applyForceDark(webViews[currentTab]);
+                            if (webViews[currentTab] != null) applyForceDark(webViews[currentTab]);
                             showSettings();
                             break;
                         case 3:
@@ -1553,14 +1546,14 @@ public class MainActivity extends Activity {
                             showSettings();
                             break;
                         case 4:
-                            for (WebView w : webViews) w.clearCache(true);
+                            for (WebView w : webViews) if (w != null) w.clearCache(true);
                             Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show();
                             break;
                         case 5:
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.6.4",
+                            showActionSheet("你睿来啦 v1.6.5",
                                     "主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
@@ -1842,9 +1835,11 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
-            boolean nativeBlog = i == 1 && blogNativeEnabled();
-            webViews[i].setVisibility(selected && !nativeBlog
-                    ? View.VISIBLE : View.GONE);
+            boolean nativeBlog = i == 1;
+            if (webViews[i] != null) {
+                webViews[i].setVisibility(selected && !nativeBlog
+                        ? View.VISIBLE : View.GONE);
+            }
             if (selected) {
                 View shown = nativeBlog ? blogNativeView : webViews[i];
                 shown.setAlpha(0f);
@@ -1852,10 +1847,9 @@ public class MainActivity extends Activity {
                 shown.animate().alpha(1f).translationY(0f)
                         .setDuration(220).start();
             }
-            if (selected) {
-                webViews[i].onResume();
-            } else {
-                webViews[i].onPause();
+            if (webViews[i] != null) {
+                if (selected) webViews[i].onResume();
+                else webViews[i].onPause();
             }
             tabLabels[i].setTextColor(selected ? colorAccent : colorMuted);
             tabLabels[i].setTypeface(selected
@@ -1869,9 +1863,9 @@ public class MainActivity extends Activity {
                     : Color.TRANSPARENT);
             tabPills[i].setBackground(pillBg);
         }
-        blogNativeView.setVisibility(index == 1 && blogNativeEnabled()
+        blogNativeView.setVisibility(index == 1
                 ? View.VISIBLE : View.GONE);
-        if (!loaded[index] && !(index == 1 && blogNativeEnabled())) {
+        if (!loaded[index] && !(index == 1)) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -1879,19 +1873,19 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (currentTab == 1 && blogNativeEnabled()
+        if (currentTab == 1
                 && blogNativeView.handleBack()) {
             return;
         }
         WebView current = webViews[currentTab];
         if (errorOverlay.getVisibility() == View.VISIBLE) {
             errorOverlay.setVisibility(View.GONE);
-            if (current.canGoBack()) {
+            if (current != null && current.canGoBack()) {
                 current.goBack();
                 return;
             }
         }
-        if (current.canGoBack()) {
+        if (current != null && current.canGoBack()) {
             current.goBack();
         } else if (currentTab != 0) {
             selectTab(0);
@@ -1924,14 +1918,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        webViews[currentTab].onPause();
+        if (webViews[currentTab] != null) webViews[currentTab].onPause();
         CookieManager.getInstance().flush();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        webViews[currentTab].onResume();
+        if (webViews[currentTab] != null) webViews[currentTab].onResume();
         checkForUpdate(false);
     }
 
