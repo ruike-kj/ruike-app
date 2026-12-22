@@ -111,6 +111,8 @@ public class MainActivity extends Activity {
     private FrameLayout splash;
     private View tabBarView;
     private LinearLayout contentColumn;
+    private BlogReaderView blogNativeView;
+    private int statusInsetPx;
     private View fabView;
     private boolean splashDone;
     private ValueCallback<Uri[]> filePathCallback;
@@ -278,6 +280,27 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        blogNativeView = new BlogReaderView(this, true,
+                new BlogReaderView.Listener() {
+                    @Override
+                    public void onWebVersion(String url) {
+                        settingsPrefs().edit()
+                                .putBoolean("blog_native", false).apply();
+                        selectTab(1);
+                        if (url != null) {
+                            loaded[1] = true;
+                            loadFresh(webViews[1], url);
+                        }
+                    }
+
+                    @Override
+                    public void onExit() {
+                    }
+                });
+        blogNativeView.setVisibility(View.GONE);
+        content.addView(blogNativeView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         errorOverlay = buildErrorOverlay();
         content.addView(errorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -354,9 +377,13 @@ public class MainActivity extends Activity {
                 if (resId > 0) top = getResources().getDimensionPixelSize(resId);
             }
             int bottom = insets.getSystemWindowInsetBottom();
-            // 内容整体避开状态栏，避免网页顶部与时钟图标重合；
-            // 状态栏保持透明，背景色与页面衔接
-            contentColumn.setPadding(0, top, 0, 0);
+            // 状态栏透明、网页背景延伸到顶边；靠注入网页顶部
+            // 内边距避开时钟，不留白条
+            statusInsetPx = top;
+            blogNativeView.setTopInset(top);
+            for (WebView webView : webViews) {
+                if (webView != null) injectStatusPad(webView);
+            }
             for (WebView webView : webViews) {
                 if (webView != null) {
                     webView.setPadding(0, 0, 0, dp(92) + bottom);
@@ -435,7 +462,9 @@ public class MainActivity extends Activity {
     }
 
     private void preloadTab(int index) {
-        if (!loaded[index]) {
+        blogNativeView.setVisibility(index == 1 && blogNativeEnabled()
+                ? View.VISIBLE : View.GONE);
+        if (!loaded[index] && !(index == 1 && blogNativeEnabled())) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -636,7 +665,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.3.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.4.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -682,6 +711,7 @@ public class MainActivity extends Activity {
                 CookieManager.getInstance().flush();
                 recordHistory(view);
                 applyForceDark(view);
+                injectStatusPad(view);
             }
 
             @Override
@@ -876,6 +906,10 @@ public class MainActivity extends Activity {
     }
 
     private void reloadTab(int index) {
+        if (index == 1 && blogNativeEnabled()) {
+            blogNativeView.refresh();
+            return;
+        }
         String url = webViews[index].getUrl();
         if (url != null && isOnline()) {
             loadFresh(webViews[index], url);
@@ -993,7 +1027,9 @@ public class MainActivity extends Activity {
                 .setItems(items, (dialog, which) -> {
                     switch (which) {
                         case 0:
-                            startActivity(new Intent(this, BlogActivity.class));
+                            settingsPrefs().edit()
+                                    .putBoolean("blog_native", true).apply();
+                            selectTab(1);
                             break;
                         case 1: shareText(title, url); break;
                         case 2: screenshotShare(current); break;
@@ -1100,6 +1136,21 @@ public class MainActivity extends Activity {
                 settingsPrefs().getBoolean("no_image", false));
     }
 
+    private boolean blogNativeEnabled() {
+        return settingsPrefs().getBoolean("blog_native", true);
+    }
+
+    private void injectStatusPad(WebView view) {
+        if (statusInsetPx <= 0) return;
+        int cssPx = Math.round(statusInsetPx
+                / getResources().getDisplayMetrics().density);
+        String js = "(function(){var s=document.getElementById('ruike-pad');"
+                + "if(!s){s=document.createElement('style');s.id='ruike-pad';"
+                + "document.head.appendChild(s);}"
+                + "s.textContent='body{padding-top:" + cssPx + "px !important}';})()";
+        view.evaluateJavascript(js, null);
+    }
+
     private void applyForceDark(WebView view) {
         boolean on = settingsPrefs().getBoolean("force_dark", false);
         String js = on
@@ -1122,9 +1173,10 @@ public class MainActivity extends Activity {
                 "无图模式（省流量）：" + (prefs.getBoolean("no_image", false) ? "开" : "关"),
                 "强制夜间模式：" + (prefs.getBoolean("force_dark", false) ? "开" : "关"),
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
+                "博客原生阅读：" + (prefs.getBoolean("blog_native", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.3.1"};
+                "关于你睿来啦 v1.4.0"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, (dialog, which) -> {
@@ -1161,15 +1213,21 @@ public class MainActivity extends Activity {
                             showSettings();
                             break;
                         case 4:
+                            prefs.edit().putBoolean("blog_native",
+                                    !prefs.getBoolean("blog_native", true)).apply();
+                            selectTab(currentTab);
+                            showSettings();
+                            break;
+                        case 5:
                             for (WebView w : webViews) w.clearCache(true);
                             Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show();
                             break;
-                        case 5:
+                        case 6:
                             checkForUpdate(true);
                             break;
                         default:
                             new AlertDialog.Builder(this)
-                                    .setTitle("你睿来啦 v1.3.1")
+                                    .setTitle("你睿来啦 v1.4.0")
                                     .setMessage("主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止")
                                     .setPositiveButton("好", null)
@@ -1414,11 +1472,14 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
-            webViews[i].setVisibility(selected ? View.VISIBLE : View.GONE);
+            boolean nativeBlog = i == 1 && blogNativeEnabled();
+            webViews[i].setVisibility(selected && !nativeBlog
+                    ? View.VISIBLE : View.GONE);
             if (selected) {
-                webViews[i].setAlpha(0f);
-                webViews[i].setTranslationY(dp(14));
-                webViews[i].animate().alpha(1f).translationY(0f)
+                View shown = nativeBlog ? blogNativeView : webViews[i];
+                shown.setAlpha(0f);
+                shown.setTranslationY(dp(14));
+                shown.animate().alpha(1f).translationY(0f)
                         .setDuration(220).start();
             }
             if (selected) {
@@ -1438,7 +1499,9 @@ public class MainActivity extends Activity {
                     : Color.TRANSPARENT);
             tabPills[i].setBackground(pillBg);
         }
-        if (!loaded[index]) {
+        blogNativeView.setVisibility(index == 1 && blogNativeEnabled()
+                ? View.VISIBLE : View.GONE);
+        if (!loaded[index] && !(index == 1 && blogNativeEnabled())) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }
@@ -1446,6 +1509,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (currentTab == 1 && blogNativeEnabled()
+                && blogNativeView.handleBack()) {
+            return;
+        }
         WebView current = webViews[currentTab];
         if (errorOverlay.getVisibility() == View.VISIBLE) {
             errorOverlay.setVisibility(View.GONE);
