@@ -118,8 +118,20 @@ public class NavView extends FrameLayout {
         loadData(false);
     }
 
+    private void hideKeyboard() {
+        View focused = findFocus();
+        if (focused != null) focused.clearFocus();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getContext()
+                        .getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (imm != null && getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(getWindowToken(), 0);
+        }
+    }
+
     /** 清空搜索与分类，回到全部书签首页。 */
     public void clearSearch() {
+        hideKeyboard();
         if (filter.isEmpty() && selectedFolder == -1
                 && (webPage == null || webPage.getVisibility() != View.VISIBLE)) {
             return;
@@ -132,6 +144,7 @@ public class NavView extends FrameLayout {
     }
 
     public void goHome() {
+        hideKeyboard();
         if (webPage != null && webPage.getVisibility() == View.VISIBLE) {
             closeWeb();
         }
@@ -431,7 +444,7 @@ public class NavView extends FrameLayout {
                         new URL(API_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.5");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.6");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),

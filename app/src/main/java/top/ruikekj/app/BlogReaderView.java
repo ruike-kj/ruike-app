@@ -196,6 +196,13 @@ public class BlogReaderView extends FrameLayout {
         if (scrollView != null) scrollView.smoothScrollTo(0, 0);
     }
 
+    /** 点博客标签时清掉搜索过滤回完整列表；正在读文章则不动。 */
+    public void clearSearch() {
+        if (showingArticle || filter.isEmpty()) return;
+        filter = "";
+        renderCards();
+    }
+
     public void search(String keyword) {
         filter = keyword == null ? "" : keyword.trim();
         showList();
@@ -351,7 +358,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.5");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.7.6");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),

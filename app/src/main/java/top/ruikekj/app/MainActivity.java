@@ -627,8 +627,9 @@ public class MainActivity extends Activity {
                     return;
                 }
                 boolean wasCurrent = index == currentTab;
-                boolean wasLoaded = loaded[index]
-                        || ((index == 1 || index == 2) && wasCurrent);
+                // 原生博客/导航没有 loaded 标记，点标签一律刷新并清搜索，
+                // 否则从别的标签切回来时搜索词还留着（v1.7.4 只修了已在当前页的情况）
+                boolean wasLoaded = loaded[index] || index == 1 || index == 2;
                 selectTab(index);
                 if (wasLoaded) {
                     errorOverlay.setVisibility(View.GONE);
@@ -681,7 +682,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.5");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.7.6");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -923,6 +924,7 @@ public class MainActivity extends Activity {
 
     private void reloadTab(int index) {
         if (index == 1) {
+            blogNativeView.clearSearch();
             blogNativeView.refresh();
             return;
         }
@@ -1527,7 +1529,7 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "检查更新",
-                "关于你睿来啦 v1.7.5"};
+                "关于你睿来啦 v1.7.6"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "↻", "♥"},
                 which -> {
@@ -1571,7 +1573,7 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.7.5",
+                            showActionSheet("你睿来啦 v1.7.6",
                                     "主页 / 博客 / 导航 / 更新四合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
@@ -1844,12 +1846,26 @@ public class MainActivity extends Activity {
         if (next < 0 || next >= TAB_COUNT) return;
         source.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         selectTab(next);
-        if (loaded[next]) reloadTab(next);
+        if (loaded[next] || next == 1 || next == 2) reloadTab(next);
+    }
+
+    private void hideKeyboard() {
+        View focused = getCurrentFocus();
+        if (focused != null) focused.clearFocus();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(
+                    getWindow().getDecorView().getWindowToken(), 0);
+        }
     }
 
     private void selectTab(int index) {
         currentTab = index;
         progressBar.setVisibility(View.INVISIBLE); // 别把上个标签的加载条带过来
+        pullIndicator.setVisibility(View.GONE);
+        hideKeyboard(); // 搜索框/网页输入框的键盘别带到别的标签
         applyStatusIcons(index);
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
