@@ -5,4 +5,5 @@
     <string name="shortcut_blog_long">打开博客</string>
     <string name="shortcut_links_short">导航</string>
     <string name="shortcut_links_long">打开导航</string>
+    <string name="widget_desc">博客最新文章</string>
 </resources>

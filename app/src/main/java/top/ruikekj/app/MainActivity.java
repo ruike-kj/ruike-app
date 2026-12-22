@@ -1,28 +1,46 @@
 package top.ruikekj.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.database.Cursor;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
-import android.webkit.URLUtil;
 import android.webkit.DownloadListener;
 import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -32,15 +50,25 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 你睿来啦 — 个人主页 / 博客 / 导航 / 更新四合一安卓壳。
@@ -57,17 +85,31 @@ public class MainActivity extends Activity {
     };
     private static final int TAB_COUNT = TITLES.length;
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int NOTIFICATION_REQUEST = 1002;
+    private static final String UPDATE_API =
+            "https://api.github.com/repos/ruike-kj/ruike-app/releases/latest";
 
     private final WebView[] webViews = new WebView[TAB_COUNT];
     private final boolean[] loaded = new boolean[TAB_COUNT];
     private final TextView[] tabLabels = new TextView[TAB_COUNT];
-    private final View[] tabIndicators = new View[TAB_COUNT];
+    private final TabIconView[] tabIcons = new TabIconView[TAB_COUNT];
+    private final LinearLayout[] tabPills = new LinearLayout[TAB_COUNT];
 
     private int currentTab = 0;
     private ProgressBar progressBar;
     private LinearLayout errorOverlay;
+    private TextView pullIndicator;
+    private View updateDot;
+    private FrameLayout splash;
+    private boolean splashDone;
     private ValueCallback<Uri[]> filePathCallback;
     private final Map<Long, String> pendingDownloads = new HashMap<>();
+    private String latestVersion;
+    private String latestApkUrl;
+    private long lastUpdateCheck;
+    private long lastTabClickTime;
+    private int lastTabClicked = -1;
+
     private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -104,7 +146,7 @@ public class MainActivity extends Activity {
     private int colorBar;
     private int colorText;
     private int colorMuted;
-    private final int colorAccent = Color.parseColor("#FF8A3D");
+    private int colorAccent = Color.parseColor("#FF8A3D");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -113,15 +155,25 @@ public class MainActivity extends Activity {
         dark = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         colorBg = Color.parseColor(dark ? "#0B0E14" : "#FFFFFF");
-        colorBar = Color.parseColor(dark ? "#11161F" : "#F7F8FA");
+        colorBar = Color.parseColor(dark ? "#E61A212E" : "#E6FFFFFF");
         colorText = Color.parseColor(dark ? "#F2F4F8" : "#161A22");
         colorMuted = Color.parseColor(dark ? "#98A2B3" : "#5F6B7A");
+        // 动态取色：跟随壁纸的系统强调色（Android 12+），低版本用品牌橙
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                colorAccent = getColor(dark
+                        ? android.R.color.system_accent1_200
+                        : android.R.color.system_accent1_600);
+            } catch (Exception ignored) {
+            }
+        }
 
         getWindow().setStatusBarColor(colorBg);
-        getWindow().setNavigationBarColor(colorBar);
+        getWindow().setNavigationBarColor(colorBg);
         if (!dark) {
             getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
 
         CookieManager.getInstance().setAcceptCookie(true);
@@ -129,19 +181,41 @@ public class MainActivity extends Activity {
                 new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(downloadReceiver, downloadFilter, RECEIVER_EXPORTED);
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        NOTIFICATION_REQUEST);
+            }
         } else {
             registerReceiver(downloadReceiver, downloadFilter);
         }
 
         setContentView(buildLayout());
-        selectTab(tabFromIntent(getIntent()));
+        int startTab = tabFromIntent(getIntent());
+        selectTab(startTab);
+        openIntentUrl(getIntent(), startTab);
+        scheduleBlogWatch();
+        checkForUpdate();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        selectTab(tabFromIntent(intent));
+        int tab = tabFromIntent(intent);
+        selectTab(tab);
+        openIntentUrl(intent, tab);
+    }
+
+    private void openIntentUrl(Intent intent, int tab) {
+        if (intent == null) return;
+        String url = intent.getStringExtra("url");
+        if (url != null && url.startsWith("http")) {
+            loaded[tab] = true;
+            applyCacheMode(webViews[tab]);
+            webViews[tab].loadUrl(url);
+        }
     }
 
     private int tabFromIntent(Intent intent) {
@@ -157,15 +231,17 @@ public class MainActivity extends Activity {
     }
 
     private View buildLayout() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(colorBg);
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setProgress(0);
         progressBar.setVisibility(View.INVISIBLE);
-        root.addView(progressBar, new LinearLayout.LayoutParams(
+        column.addView(progressBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         FrameLayout content = new FrameLayout(this);
@@ -180,17 +256,121 @@ public class MainActivity extends Activity {
         content.addView(errorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(content, new LinearLayout.LayoutParams(
+        column.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(column, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View divider = new View(this);
-        divider.setBackgroundColor(Color.parseColor(dark ? "#232A36" : "#E4E8EF"));
-        root.addView(divider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        // 下拉刷新指示药丸
+        pullIndicator = new TextView(this);
+        pullIndicator.setText("下拉刷新");
+        pullIndicator.setTextSize(12);
+        pullIndicator.setTextColor(Color.WHITE);
+        pullIndicator.setGravity(Gravity.CENTER);
+        pullIndicator.setPadding(dp(14), dp(6), dp(14), dp(6));
+        GradientDrawable pullBg = new GradientDrawable();
+        pullBg.setCornerRadius(dp(16));
+        pullBg.setColor(colorAccent);
+        pullIndicator.setBackground(pullBg);
+        pullIndicator.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pullParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        pullParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        pullParams.topMargin = dp(14);
+        root.addView(pullIndicator, pullParams);
 
-        root.addView(buildTabBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        // 悬浮胶囊底栏
+        View tabBar = buildTabBar();
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+        barParams.gravity = Gravity.BOTTOM;
+        barParams.leftMargin = dp(16);
+        barParams.rightMargin = dp(16);
+        barParams.bottomMargin = dp(14);
+        root.addView(tabBar, barParams);
+
+        // 右下角悬浮按钮：分享 / 收藏 / 回顶部
+        TextView fab = new TextView(this);
+        fab.setText("⋯");
+        fab.setTextSize(22);
+        fab.setTypeface(Typeface.DEFAULT_BOLD);
+        fab.setTextColor(Color.WHITE);
+        fab.setGravity(Gravity.CENTER);
+        GradientDrawable fabBg = new GradientDrawable();
+        fabBg.setShape(GradientDrawable.OVAL);
+        fabBg.setColor(colorAccent);
+        fab.setBackground(fabBg);
+        fab.setElevation(dp(6));
+        fab.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            showPageMenu();
+        });
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(52), dp(52));
+        fabParams.gravity = Gravity.BOTTOM | Gravity.END;
+        fabParams.rightMargin = dp(20);
+        fabParams.bottomMargin = dp(92);
+        root.addView(fab, fabParams);
+
+        splash = buildSplash();
+        root.addView(splash, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        splash.postDelayed(this::hideSplash, 1600);
         return root;
+    }
+
+    private FrameLayout buildSplash() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(colorBg);
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+
+        ImageView avatar = new ImageView(this);
+        avatar.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams avatarParams =
+                new LinearLayout.LayoutParams(dp(96), dp(96));
+        avatarParams.gravity = Gravity.CENTER_HORIZONTAL;
+        center.addView(avatar, avatarParams);
+
+        TextView name = new TextView(this);
+        name.setText("你睿来啦");
+        name.setTextSize(26);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextColor(colorText);
+        name.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameParams.topMargin = dp(18);
+        center.addView(name, nameParams);
+
+        TextView slogan = new TextView(this);
+        slogan.setText("生命不息，折腾不止");
+        slogan.setTextSize(14);
+        slogan.setTextColor(colorMuted);
+        slogan.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sloganParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        sloganParams.topMargin = dp(8);
+        center.addView(slogan, sloganParams);
+
+        FrameLayout.LayoutParams centerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        centerParams.gravity = Gravity.CENTER;
+        overlay.addView(center, centerParams);
+        return overlay;
+    }
+
+    private void hideSplash() {
+        if (splashDone || splash == null) return;
+        splashDone = true;
+        splash.animate().alpha(0f).setDuration(280)
+                .withEndAction(() -> splash.setVisibility(View.GONE)).start();
     }
 
     private LinearLayout buildErrorOverlay() {
@@ -223,7 +403,7 @@ public class MainActivity extends Activity {
         retry.setText("重新加载");
         retry.setOnClickListener(v -> {
             overlay.setVisibility(View.GONE);
-            webViews[currentTab].reload();
+            reloadTab(currentTab);
         });
         LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -235,39 +415,82 @@ public class MainActivity extends Activity {
     private View buildTabBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(colorBar);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(6), dp(6), dp(6), dp(6));
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setCornerRadius(dp(32));
+        barBg.setColor(colorBar);
+        barBg.setStroke(dp(1), Color.parseColor(dark ? "#2A3342" : "#E4E8EF"));
+        bar.setBackground(barBg);
+        bar.setElevation(dp(10));
 
         for (int i = 0; i < TAB_COUNT; i++) {
             final int index = i;
-            LinearLayout tab = new LinearLayout(this);
-            tab.setOrientation(LinearLayout.VERTICAL);
-            tab.setGravity(Gravity.CENTER);
+            FrameLayout tab = new FrameLayout(this);
             tab.setClickable(true);
             tab.setFocusable(true);
 
+            LinearLayout pill = new LinearLayout(this);
+            pill.setOrientation(LinearLayout.VERTICAL);
+            pill.setGravity(Gravity.CENTER);
+            tabPills[i] = pill;
+
+            TabIconView icon = new TabIconView(this, i);
+            tabIcons[i] = icon;
+            LinearLayout.LayoutParams iconParams =
+                    new LinearLayout.LayoutParams(dp(24), dp(24));
+            iconParams.gravity = Gravity.CENTER_HORIZONTAL;
+            pill.addView(icon, iconParams);
+
             TextView label = new TextView(this);
             label.setText(TITLES[i]);
-            label.setTextSize(15);
+            label.setTextSize(11);
             label.setGravity(Gravity.CENTER);
             tabLabels[i] = label;
-            tab.addView(label, new LinearLayout.LayoutParams(
+            pill.addView(label, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            View indicator = new View(this);
-            tabIndicators[i] = indicator;
-            LinearLayout.LayoutParams indParams = new LinearLayout.LayoutParams(dp(28), dp(3));
-            indParams.topMargin = dp(5);
-            tab.addView(indicator, indParams);
+            FrameLayout.LayoutParams pillParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            pillParams.leftMargin = dp(3);
+            pillParams.rightMargin = dp(3);
+            tab.addView(pill, pillParams);
+
+            if (i == TAB_COUNT - 1) {
+                updateDot = new View(this);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(Color.parseColor("#F04438"));
+                updateDot.setBackground(dotBg);
+                updateDot.setVisibility(View.GONE);
+                FrameLayout.LayoutParams dotParams =
+                        new FrameLayout.LayoutParams(dp(9), dp(9));
+                dotParams.gravity = Gravity.TOP | Gravity.END;
+                dotParams.topMargin = dp(4);
+                dotParams.rightMargin = dp(14);
+                tab.addView(updateDot, dotParams);
+            }
 
             tab.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                long now = System.currentTimeMillis();
+                boolean doubleTap = index == currentTab
+                        && index == lastTabClicked && now - lastTabClickTime < 350;
+                lastTabClickTime = now;
+                lastTabClicked = index;
+                if (doubleTap) {
+                    webViews[index].scrollTo(0, 0);
+                    Toast.makeText(this, "已回到顶部", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 boolean wasCurrent = index == currentTab;
                 boolean wasLoaded = loaded[index];
                 selectTab(index);
                 if (wasLoaded) {
-                    // 点标签刷新当前页（停留在正在看的页面，不跳回首页）
                     errorOverlay.setVisibility(View.GONE);
-                    webViews[index].reload();
+                    reloadTab(index);
                     if (wasCurrent) {
                         Toast.makeText(this, "正在刷新" + TITLES[index],
                                 Toast.LENGTH_SHORT).show();
@@ -275,7 +498,10 @@ public class MainActivity extends Activity {
                 }
             });
             tab.setOnLongClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 selectTab(index);
+                loaded[index] = true;
+                applyCacheMode(webViews[index]);
                 webViews[index].loadUrl(URLS[index]);
                 Toast.makeText(this, "已回到" + TITLES[index] + "首页",
                         Toast.LENGTH_SHORT).show();
@@ -291,6 +517,8 @@ public class MainActivity extends Activity {
     private WebView createWebView(final int index) {
         WebView webView = new WebView(this);
         webView.setBackgroundColor(colorBg);
+        webView.setPadding(0, 0, 0, dp(92));
+        webView.setClipToPadding(false);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -305,7 +533,8 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.0.2");
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.0");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -323,7 +552,7 @@ public class MainActivity extends Activity {
             private boolean handleUrl(Uri uri) {
                 String scheme = uri.getScheme();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
-                    return false; // 所有网页都在 App 内打开，不跳浏览器
+                    return false;
                 }
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -346,6 +575,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (index == currentTab) {
                     progressBar.setVisibility(View.INVISIBLE);
+                    hideSplash();
                 }
                 CookieManager.getInstance().flush();
             }
@@ -355,7 +585,13 @@ public class MainActivity extends Activity {
                                         WebResourceError error) {
                 if (request.isForMainFrame() && index == currentTab) {
                     progressBar.setVisibility(View.INVISIBLE);
-                    errorOverlay.setVisibility(View.VISIBLE);
+                    hideSplash();
+                    if (isOnline()) {
+                        errorOverlay.setVisibility(View.VISIBLE);
+                    } else {
+                        Toast.makeText(MainActivity.this,
+                                "当前离线，显示的是缓存内容", Toast.LENGTH_LONG).show();
+                    }
                 }
             }
 
@@ -383,7 +619,6 @@ public class MainActivity extends Activity {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog,
                                           boolean isUserGesture, Message resultMsg) {
-                // target=_blank 的链接也留在当前标签里打开
                 WebView temp = new WebView(MainActivity.this);
                 temp.setWebViewClient(new WebViewClient() {
                     @Override
@@ -422,19 +657,333 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.setDownloadListener(new DownloadListener() {
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) ->
+                startDownload(url, userAgent, contentDisposition, mimeType));
+
+        // 长按链接：分享 / 复制 / 收藏
+        webView.setOnLongClickListener(v -> {
+            WebView.HitTestResult result = webView.getHitTestResult();
+            String extra = result != null ? result.getExtra() : null;
+            int type = result != null ? result.getType() : 0;
+            if (extra != null && (type == WebView.HitTestResult.SRC_ANCHOR_TYPE
+                    || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    || type == WebView.HitTestResult.IMAGE_TYPE)) {
+                showLinkMenu(extra);
+                return true;
+            }
+            return false;
+        });
+
+        // 下拉刷新 + 边缘滑动切标签（只观察手势，不拦截页面滚动）
+        webView.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private long downTime;
+            private boolean pullArmed;
+
             @Override
-            public void onDownloadStart(String url, String userAgent,
-                                        String contentDisposition, String mimeType,
-                                        long contentLength) {
-                startDownload(url, userAgent, contentDisposition, mimeType);
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        downTime = System.currentTimeMillis();
+                        pullArmed = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = event.getY() - downY;
+                        float dx = event.getX() - downX;
+                        if (webView.getScrollY() == 0 && dy > dp(28)
+                                && Math.abs(dy) > Math.abs(dx) * 1.5f) {
+                            pullArmed = dy > dp(92);
+                            pullIndicator.setText(pullArmed ? "松开刷新" : "下拉刷新");
+                            pullIndicator.setVisibility(View.VISIBLE);
+                        } else if (pullIndicator.getVisibility() == View.VISIBLE
+                                && dy < dp(10)) {
+                            pullIndicator.setVisibility(View.GONE);
+                            pullArmed = false;
+                        }
+                        break;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        long elapsed = System.currentTimeMillis() - downTime;
+                        pullIndicator.setVisibility(View.GONE);
+                        if (pullArmed) {
+                            pullArmed = false;
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                            errorOverlay.setVisibility(View.GONE);
+                            reloadTab(index);
+                            Toast.makeText(MainActivity.this,
+                                    "正在刷新" + TITLES[index],
+                                    Toast.LENGTH_SHORT).show();
+                        } else if (elapsed < 450 && Math.abs(dx) > dp(76)
+                                && Math.abs(dx) > Math.abs(dy) * 2f
+                                && (downX < dp(30)
+                                || downX > webView.getWidth() - dp(30))) {
+                            int next = currentTab + (dx < 0 ? 1 : -1);
+                            if (next >= 0 && next < TAB_COUNT) {
+                                v.performHapticFeedback(
+                                        HapticFeedbackConstants.VIRTUAL_KEY);
+                                selectTab(next);
+                                if (loaded[next]) reloadTab(next);
+                            }
+                        }
+                        break;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                        pullIndicator.setVisibility(View.GONE);
+                        pullArmed = false;
+                        break;
+                    default:
+                        break;
+                }
+                return false;
             }
         });
 
         return webView;
     }
 
-    /** App 内下载（带登录 Cookie，Release 附件直接下载），APK 下完直接弹安装。 */
+    private boolean isOnline() {
+        ConnectivityManager manager =
+                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkInfo info = manager != null ? manager.getActiveNetworkInfo() : null;
+        return info != null && info.isConnected();
+    }
+
+    /** 离线时优先读缓存，页面还能看。 */
+    private void applyCacheMode(WebView webView) {
+        webView.getSettings().setCacheMode(isOnline()
+                ? WebSettings.LOAD_DEFAULT
+                : WebSettings.LOAD_CACHE_ELSE_NETWORK);
+    }
+
+    private void reloadTab(int index) {
+        applyCacheMode(webViews[index]);
+        webViews[index].reload();
+    }
+
+    // ---------- 自动检查更新 ----------
+
+    private void checkForUpdate() {
+        long now = System.currentTimeMillis();
+        if (now - lastUpdateCheck < 30 * 60 * 1000L) return;
+        lastUpdateCheck = now;
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(UPDATE_API).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                conn.setRequestProperty("User-Agent", "RuikeApp");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                StringBuilder body = new StringBuilder();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                        conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        body.append(line);
+                    }
+                }
+                String json = body.toString();
+                Matcher tagMatcher = Pattern.compile(
+                        "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"").matcher(json);
+                if (!tagMatcher.find()) return;
+                String remote = tagMatcher.group(1);
+                Matcher apkMatcher = Pattern.compile(
+                        "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
+                        .matcher(json);
+                String apk = apkMatcher.find() ? apkMatcher.group(1) : null;
+                if (compareVersions(remote, currentVersion()) > 0) {
+                    latestVersion = remote;
+                    latestApkUrl = apk;
+                    runOnUiThread(() -> {
+                        if (updateDot != null) updateDot.setVisibility(View.VISIBLE);
+                        SharedPreferences prefs = getSharedPreferences(
+                                "update", MODE_PRIVATE);
+                        if (!remote.equals(prefs.getString("prompted", null))) {
+                            prefs.edit().putString("prompted", remote).apply();
+                            showUpdateDialog();
+                        }
+                    });
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private String currentVersion() {
+        try {
+            return getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "0";
+        }
+    }
+
+    private int compareVersions(String a, String b) {
+        String[] pa = a.split("\\.");
+        String[] pb = b.split("\\.");
+        for (int i = 0; i < Math.max(pa.length, pb.length); i++) {
+            int va = i < pa.length ? parseIntSafe(pa[i]) : 0;
+            int vb = i < pb.length ? parseIntSafe(pb[i]) : 0;
+            if (va != vb) return Integer.compare(va, vb);
+        }
+        return 0;
+    }
+
+    private int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void showUpdateDialog() {
+        if (isFinishing() || latestVersion == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("有新版本 v" + latestVersion)
+                .setMessage("当前版本 v" + currentVersion()
+                        + "，要现在更新吗？下载完会自动弹出安装。")
+                .setPositiveButton("立即更新", (dialog, which) -> {
+                    if (latestApkUrl != null) {
+                        startDownload(latestApkUrl, null, null,
+                                "application/vnd.android.package-archive");
+                    } else {
+                        selectTab(TAB_COUNT - 1);
+                    }
+                })
+                .setNeutralButton("看发布页", (dialog, which) ->
+                        selectTab(TAB_COUNT - 1))
+                .setNegativeButton("稍后", null)
+                .show();
+    }
+
+    // ---------- 分享 / 收藏 ----------
+
+    private void showPageMenu() {
+        WebView current = webViews[currentTab];
+        String title = current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
+        String url = current.getUrl() != null ? current.getUrl() : URLS[currentTab];
+        String[] items = {"分享本页", "收藏本页", "我的收藏", "回到顶部"};
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        shareText(title, url);
+                    } else if (which == 1) {
+                        addFavorite(title, url);
+                    } else if (which == 2) {
+                        showFavorites();
+                    } else {
+                        current.scrollTo(0, 0);
+                    }
+                })
+                .show();
+    }
+
+    private void showLinkMenu(String url) {
+        String[] items = {"分享链接", "复制链接", "收藏链接"};
+        new AlertDialog.Builder(this)
+                .setTitle(url)
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        shareText(url, url);
+                    } else if (which == 1) {
+                        ClipboardManager clipboard = (ClipboardManager)
+                                getSystemService(Context.CLIPBOARD_SERVICE);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("链接", url));
+                        Toast.makeText(this, "链接已复制", Toast.LENGTH_SHORT).show();
+                    } else {
+                        addFavorite(url, url);
+                    }
+                })
+                .show();
+    }
+
+    private void shareText(String title, String url) {
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_SUBJECT, title);
+        intent.putExtra(Intent.EXTRA_TEXT, title + "\n" + url);
+        try {
+            startActivity(Intent.createChooser(intent, "分享"));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "没有能分享的应用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private SharedPreferences favoritesPrefs() {
+        return getSharedPreferences("favorites", MODE_PRIVATE);
+    }
+
+    private void addFavorite(String title, String url) {
+        Set<String> set = new HashSet<>(
+                favoritesPrefs().getStringSet("items", new HashSet<>()));
+        set.add(title + "\n" + url);
+        favoritesPrefs().edit().putStringSet("items", set).apply();
+        Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showFavorites() {
+        Set<String> set = favoritesPrefs().getStringSet("items", new HashSet<>());
+        if (set.isEmpty()) {
+            Toast.makeText(this, "还没有收藏，点右下角按钮可以收藏本页",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<String> entries = new ArrayList<>(set);
+        String[] titles = new String[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            titles[i] = entries.get(i).split("\n", 2)[0];
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("我的收藏（长按删除）")
+                .setItems(titles, (d, which) -> {
+                    String[] parts = entries.get(which).split("\n", 2);
+                    if (parts.length == 2) {
+                        loaded[currentTab] = true;
+                        applyCacheMode(webViews[currentTab]);
+                        webViews[currentTab].loadUrl(parts[1]);
+                    }
+                })
+                .create();
+        dialog.show();
+        dialog.getListView().setOnItemLongClickListener((parent, view, pos, id) -> {
+            Set<String> updated = new HashSet<>(
+                    favoritesPrefs().getStringSet("items", new HashSet<>()));
+            updated.remove(entries.get(pos));
+            favoritesPrefs().edit().putStringSet("items", updated).apply();
+            dialog.dismiss();
+            Toast.makeText(this, "已删除收藏", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+    }
+
+    // ---------- 博客新文章后台检查 ----------
+
+    private void scheduleBlogWatch() {
+        try {
+            JobScheduler scheduler =
+                    (JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            JobInfo job = new JobInfo.Builder(42,
+                    new ComponentName(this, BlogCheckJobService.class))
+                    .setPeriodic(6 * 60 * 60 * 1000L)
+                    .setPersisted(true)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .build();
+            scheduler.schedule(job);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------- 下载与安装 ----------
+
     private void startDownload(String url, String userAgent,
                                String contentDisposition, String mimeType) {
         try {
@@ -488,14 +1037,21 @@ public class MainActivity extends Activity {
             } else {
                 webViews[i].onPause();
             }
-            tabLabels[i].setTextColor(selected ? colorText : colorMuted);
+            tabLabels[i].setTextColor(selected ? colorAccent : colorMuted);
             tabLabels[i].setTypeface(selected
                     ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tabIndicators[i].setBackgroundColor(selected
-                    ? colorAccent : Color.TRANSPARENT);
+            tabIcons[i].setColor(selected ? colorAccent : colorMuted);
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setCornerRadius(dp(22));
+            pillBg.setColor(selected
+                    ? Color.argb(38, Color.red(colorAccent),
+                            Color.green(colorAccent), Color.blue(colorAccent))
+                    : Color.TRANSPARENT);
+            tabPills[i].setBackground(pillBg);
         }
         if (!loaded[index]) {
             loaded[index] = true;
+            applyCacheMode(webViews[index]);
             webViews[index].loadUrl(URLS[index]);
         }
     }
@@ -551,6 +1107,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         webViews[currentTab].onResume();
+        checkForUpdate();
     }
 
     @Override
@@ -567,5 +1124,75 @@ public class MainActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** 底部标签线条图标：主页 / 文章 / 指南针 / 更新箭头。 */
+    private static class TabIconView extends View {
+        private final int type;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        TabIconView(Context context, int type) {
+            super(context);
+            this.type = type;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setColor(int color) {
+            paint.setColor(color);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            float u = Math.min(w, h) / 24f;
+            paint.setStrokeWidth(1.9f * u);
+            Path path = new Path();
+            if (type == 0) { // 主页：房子
+                path.moveTo(4 * u, 11 * u);
+                path.lineTo(12 * u, 4 * u);
+                path.lineTo(20 * u, 11 * u);
+                path.moveTo(6.5f * u, 9.5f * u);
+                path.lineTo(6.5f * u, 20 * u);
+                path.lineTo(17.5f * u, 20 * u);
+                path.lineTo(17.5f * u, 9.5f * u);
+                path.moveTo(10 * u, 20 * u);
+                path.lineTo(10 * u, 14.5f * u);
+                path.lineTo(14 * u, 14.5f * u);
+                path.lineTo(14 * u, 20 * u);
+                canvas.drawPath(path, paint);
+            } else if (type == 1) { // 博客：文章
+                canvas.drawRoundRect(new RectF(5 * u, 3.5f * u, 19 * u, 20.5f * u),
+                        2.5f * u, 2.5f * u, paint);
+                path.moveTo(8.5f * u, 8.5f * u);
+                path.lineTo(15.5f * u, 8.5f * u);
+                path.moveTo(8.5f * u, 12.5f * u);
+                path.lineTo(15.5f * u, 12.5f * u);
+                path.moveTo(8.5f * u, 16.5f * u);
+                path.lineTo(12.5f * u, 16.5f * u);
+                canvas.drawPath(path, paint);
+            } else if (type == 2) { // 导航：指南针
+                canvas.drawCircle(12 * u, 12 * u, 8.5f * u, paint);
+                path.moveTo(15.5f * u, 8.5f * u);
+                path.lineTo(13.2f * u, 13.2f * u);
+                path.lineTo(8.5f * u, 15.5f * u);
+                path.lineTo(10.8f * u, 10.8f * u);
+                path.close();
+                canvas.drawPath(path, paint);
+            } else { // 更新：下载箭头
+                path.moveTo(12 * u, 4 * u);
+                path.lineTo(12 * u, 15 * u);
+                path.moveTo(7 * u, 10.5f * u);
+                path.lineTo(12 * u, 15.5f * u);
+                path.lineTo(17 * u, 10.5f * u);
+                path.moveTo(4.5f * u, 19.5f * u);
+                path.lineTo(19.5f * u, 19.5f * u);
+                canvas.drawPath(path, paint);
+            }
+        }
     }
 }
