@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
     private String latestApkUrl;
     private long lastUpdateCheck;
     private long lastTabClickTime;
+    private boolean suppressTabClick;
     private int lastTabClicked = -1;
 
     private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
@@ -476,7 +477,30 @@ public class MainActivity extends Activity {
                 tab.addView(updateDot, dotParams);
             }
 
+            tab.setOnTouchListener(new View.OnTouchListener() {
+                private float downX;
+                private float downY;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                        downX = event.getX();
+                        downY = event.getY();
+                    } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        float dx = event.getX() - downX;
+                        float dy = event.getY() - downY;
+                        if (Math.abs(dx) > dp(42)
+                                && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                            suppressTabClick = true;
+                            v.postDelayed(() -> suppressTabClick = false, 350);
+                            switchTabBySwipe(dx < 0 ? 1 : -1, v);
+                        }
+                    }
+                    return false;
+                }
+            });
             tab.setOnClickListener(v -> {
+                if (suppressTabClick) return;
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 long now = System.currentTimeMillis();
                 boolean doubleTap = index == currentTab
@@ -536,7 +560,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.2");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -718,17 +742,13 @@ public class MainActivity extends Activity {
                             Toast.makeText(MainActivity.this,
                                     "正在刷新" + TITLES[index],
                                     Toast.LENGTH_SHORT).show();
-                        } else if (elapsed < 450 && Math.abs(dx) > dp(76)
-                                && Math.abs(dx) > Math.abs(dy) * 2f
-                                && (downX < dp(30)
-                                || downX > webView.getWidth() - dp(30))) {
-                            int next = currentTab + (dx < 0 ? 1 : -1);
-                            if (next >= 0 && next < TAB_COUNT) {
-                                v.performHapticFeedback(
-                                        HapticFeedbackConstants.VIRTUAL_KEY);
-                                selectTab(next);
-                                if (loaded[next]) reloadTab(next);
-                            }
+                        } else if (elapsed < 650
+                                && Math.abs(dx) > webView.getWidth() * 0.38f
+                                && Math.abs(dx) > Math.abs(dy) * 2.5f
+                                && downX > dp(24)
+                                && downX < webView.getWidth() - dp(24)) {
+                            // 大距离横滑才切标签：避开系统边缘返回手势，也防误触
+                            switchTabBySwipe(dx < 0 ? 1 : -1, v);
                         }
                         break;
                     }
@@ -1039,6 +1059,14 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "下载完成，请到下载文件夹里点开安装",
                     Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void switchTabBySwipe(int direction, View source) {
+        int next = currentTab + direction;
+        if (next < 0 || next >= TAB_COUNT) return;
+        source.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        selectTab(next);
+        if (loaded[next]) reloadTab(next);
     }
 
     private void selectTab(int index) {
