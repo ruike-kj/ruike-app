@@ -290,13 +290,9 @@ public class BlogReaderView extends FrameLayout {
         meta.setPadding(0, dp(10), 0, dp(16));
         body.addView(meta);
 
-        TextView content = text("", 16, colorText, false);
-        articleContent = content;
-        content.setLineSpacing(0, 1.65f);
-        content.setMovementMethod(LinkMovementMethod.getInstance());
-        content.setLinkTextColor(colorAccent);
-        body.addView(content);
-        setHtmlWithImages(content, post.contentHtml);
+        articleBlocks.clear();
+        articleContent = null;
+        renderArticleBlocks(body, post.contentHtml);
 
         scroll.addView(body);
         column.addView(scroll, new LinearLayout.LayoutParams(
@@ -304,10 +300,9 @@ public class BlogReaderView extends FrameLayout {
         root.addView(column);
     }
 
-    private final java.util.Map<String, BitmapDrawable> imageCache =
+    private final java.util.List<TextView> articleBlocks = new ArrayList<>();
+    private final java.util.Map<String, Bitmap> bitmapCache =
             new java.util.HashMap<>();
-    private final java.util.Set<String> imageLoading =
-            new java.util.HashSet<>();
 
     /** Html.fromHtml 不认的标签先转成它认的：列表加圆点、表格拆行、引用缩进。 */
     private String normalizeHtml(String html) {
@@ -328,64 +323,83 @@ public class BlogReaderView extends FrameLayout {
         return h;
     }
 
-    private void setHtmlWithImages(TextView view, String rawHtml) {
+    /** 分块排版：文字是文字块、图片是图片块，间距可控，不再撑出大空白。 */
+    private void renderArticleBlocks(LinearLayout body, String rawHtml) {
         String html = normalizeHtml(rawHtml);
-        Html.ImageGetter getter = source -> {
-            BitmapDrawable cached = imageCache.get(source);
-            if (cached != null) return cached;
-            BitmapDrawable placeholder = new BitmapDrawable(
-                    getResources(), Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
-            int pw = Math.min(dp(340),
-                    getResources().getDisplayMetrics().widthPixels - dp(40));
-            placeholder.setBounds(0, 0, pw, dp(120));
-            if (!imageLoading.add(source)) return placeholder;
-            new Thread(() -> {
-                try {
-                    HttpURLConnection conn = (HttpURLConnection)
-                            new URL(source).openConnection();
-                    conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(15000);
-                    conn.setRequestProperty("User-Agent", "RuikeApp/1.8.6");
-                    Bitmap bitmap;
-                    try (InputStream in = conn.getInputStream()) {
-                        bitmap = BitmapFactory.decodeStream(in);
-                    }
-                    if (bitmap == null) return;
-                    int width = Math.min(dp(340),
-                            getResources().getDisplayMetrics().widthPixels - dp(40));
-                    int height = bitmap.getHeight() * width / bitmap.getWidth();
-                    // 方图/竖图别占满屏，高度封顶 240dp 等比缩小
-                    if (height > dp(240)) {
-                        width = width * dp(240) / height;
-                        height = dp(240);
-                    }
-                    Bitmap scaled = Bitmap.createScaledBitmap(
-                            bitmap, width, height, true);
-                    BitmapDrawable drawable = new BitmapDrawable(
-                            getResources(), scaled);
-                    drawable.setBounds(0, 0, width, height);
-                    post(() -> {
-                        imageCache.put(source, drawable);
-                        imageLoading.remove(source);
-                        // 所有已加载图片一起重排，保留阅读位置
-                        int scrollY = scrollView == null ? 0 : scrollView.getScrollY();
-                        view.setText(Html.fromHtml(html,
-                                Html.FROM_HTML_MODE_LEGACY,
-                                src -> {
-                                    BitmapDrawable d = imageCache.get(src);
-                                    return d != null ? d : placeholder;
-                                }, null));
-                        if (scrollView != null) {
-                            scrollView.post(() -> scrollView.scrollTo(0, scrollY));
-                        }
-                    });
-                } catch (Exception ignored) {
-                    post(() -> imageLoading.remove(source));
+        Matcher imgs = Pattern.compile(
+                "(?is)<img[^>]*src=[\"']([^\"']+)[\"'][^>]*>").matcher(html);
+        int pos = 0;
+        while (imgs.find()) {
+            addTextBlock(body, html.substring(pos, imgs.start()));
+            addImageBlock(body, imgs.group(1));
+            pos = imgs.end();
+        }
+        addTextBlock(body, html.substring(pos));
+    }
+
+    private void addTextBlock(LinearLayout body, String html) {
+        String trimmed = html.replaceAll("(?is)^(<br>|</?p[^>]*>|\\s)+", "")
+                .replaceAll("(?is)(<br>|</?p[^>]*>|\\s)+$", "");
+        if (trimmed.replaceAll("<[^>]+>", "").trim().isEmpty()) return;
+        TextView block = text("", 16, colorText, false);
+        block.setLineSpacing(0, 1.65f);
+        block.setMovementMethod(LinkMovementMethod.getInstance());
+        block.setLinkTextColor(colorAccent);
+        block.setText(Html.fromHtml(trimmed, Html.FROM_HTML_MODE_LEGACY));
+        articleBlocks.add(block);
+        if (articleContent == null) articleContent = block;
+        body.addView(block);
+    }
+
+    private void addImageBlock(LinearLayout body, String source) {
+        android.widget.ImageView image = new android.widget.ImageView(getContext());
+        image.setAdjustViewBounds(true);
+        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160));
+        lp.topMargin = dp(12);
+        lp.bottomMargin = dp(12);
+        body.addView(image, lp);
+        Bitmap cached = bitmapCache.get(source);
+        if (cached != null) {
+            showBitmap(image, cached);
+            return;
+        }
+        new Thread(() -> {
+            try {
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(source).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.7");
+                Bitmap bitmap;
+                try (InputStream in = conn.getInputStream()) {
+                    bitmap = BitmapFactory.decodeStream(in);
                 }
-            }).start();
-            return placeholder;
-        };
-        view.setText(Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY, getter, null));
+                if (bitmap == null) return;
+                post(() -> {
+                    bitmapCache.put(source, bitmap);
+                    showBitmap(image, bitmap);
+                });
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void showBitmap(android.widget.ImageView image, Bitmap bitmap) {
+        int maxWidth = getResources().getDisplayMetrics().widthPixels - dp(40);
+        int width = Math.min(maxWidth, dp(340));
+        int height = bitmap.getHeight() * width / Math.max(1, bitmap.getWidth());
+        if (height > dp(300)) {
+            width = width * dp(300) / height;
+            height = dp(300);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, height);
+        lp.topMargin = dp(12);
+        lp.bottomMargin = dp(12);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        image.setLayoutParams(lp);
+        image.setImageBitmap(bitmap);
     }
 
     private void loadFeed(boolean showProgress) {
@@ -398,7 +412,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.6");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.7");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
@@ -537,31 +551,41 @@ public class BlogReaderView extends FrameLayout {
 
     /** 文章页内查找：高亮全部命中并滚到第一处，返回命中数 */
     public int findInArticle(String keyword) {
-        if (!isShowingArticle() || articleContent == null
-                || keyword == null || keyword.isEmpty()) return 0;
-        CharSequence text = articleContent.getText();
-        SpannableString spanned = new SpannableString(text);
-        String plain = text.toString();
+        if (!isShowingArticle() || keyword == null || keyword.isEmpty()) return 0;
         int count = 0;
-        int first = -1;
-        int from = 0;
-        while (true) {
-            int at = plain.indexOf(keyword, from);
-            if (at < 0) break;
-            if (first < 0) first = at;
-            spanned.setSpan(new BackgroundColorSpan(0xFFFFD54F), at,
-                    at + keyword.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            count++;
-            from = at + keyword.length();
+        TextView firstBlock = null;
+        int firstOffset = -1;
+        for (TextView block : articleBlocks) {
+            CharSequence text = block.getText();
+            String plain = text.toString();
+            if (!plain.contains(keyword)) continue;
+            SpannableString spanned = new SpannableString(text);
+            int from = 0;
+            while (true) {
+                int at = plain.indexOf(keyword, from);
+                if (at < 0) break;
+                if (firstBlock == null) {
+                    firstBlock = block;
+                    firstOffset = at;
+                }
+                spanned.setSpan(new BackgroundColorSpan(0xFFFFD54F), at,
+                        at + keyword.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                count++;
+                from = at + keyword.length();
+            }
+            block.setText(spanned);
         }
-        articleContent.setText(spanned);
-        if (first >= 0 && scrollView != null) {
-            final int offset = first;
-            articleContent.post(() -> {
-                if (articleContent.getLayout() == null) return;
-                int line = articleContent.getLayout().getLineForOffset(offset);
-                int y = articleContent.getLayout().getLineTop(line)
-                        + articleContent.getTop();
+        if (firstBlock != null && scrollView != null) {
+            final TextView target = firstBlock;
+            final int offset = firstOffset;
+            target.post(() -> {
+                if (target.getLayout() == null) return;
+                int line = target.getLayout().getLineForOffset(offset);
+                int y = target.getLayout().getLineTop(line) + target.getTop();
+                // target 在 body 里，body 在 scroll 里，补一层偏移
+                if (target.getParent() instanceof View) {
+                    y += ((View) target.getParent()).getTop();
+                }
                 scrollView.smoothScrollTo(0, Math.max(0, y - dp(80)));
             });
         }
