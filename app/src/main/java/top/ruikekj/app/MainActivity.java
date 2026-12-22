@@ -192,11 +192,15 @@ public class MainActivity extends Activity {
         }
 
         setContentView(buildLayout());
+        if (isOnline() && webViews[0] != null) {
+            // 每次启动清掉网页缓存，服务器上改了页面立刻能看到新版
+            webViews[0].clearCache(false);
+        }
         int startTab = tabFromIntent(getIntent());
         selectTab(startTab);
         openIntentUrl(getIntent(), startTab);
         scheduleBlogWatch();
-        checkForUpdate();
+        checkForUpdate(true);
     }
 
     @Override
@@ -213,8 +217,7 @@ public class MainActivity extends Activity {
         String url = intent.getStringExtra("url");
         if (url != null && url.startsWith("http")) {
             loaded[tab] = true;
-            applyCacheMode(webViews[tab]);
-            webViews[tab].loadUrl(url);
+            loadFresh(webViews[tab], url);
         }
     }
 
@@ -317,7 +320,7 @@ public class MainActivity extends Activity {
         root.addView(splash, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        splash.postDelayed(this::hideSplash, 1600);
+        splash.postDelayed(this::hideSplash, 1000);
         return root;
     }
 
@@ -501,8 +504,7 @@ public class MainActivity extends Activity {
                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 selectTab(index);
                 loaded[index] = true;
-                applyCacheMode(webViews[index]);
-                webViews[index].loadUrl(URLS[index]);
+                loadFresh(webViews[index], URLS[index]);
                 Toast.makeText(this, "已回到" + TITLES[index] + "首页",
                         Toast.LENGTH_SHORT).show();
                 return true;
@@ -534,7 +536,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.1.1");
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.setWebViewClient(new WebViewClient() {
@@ -575,7 +577,6 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (index == currentTab) {
                     progressBar.setVisibility(View.INVISIBLE);
-                    hideSplash();
                 }
                 CookieManager.getInstance().flush();
             }
@@ -585,7 +586,6 @@ public class MainActivity extends Activity {
                                         WebResourceError error) {
                 if (request.isForMainFrame() && index == currentTab) {
                     progressBar.setVisibility(View.INVISIBLE);
-                    hideSplash();
                     if (isOnline()) {
                         errorOverlay.setVisibility(View.VISIBLE);
                     } else {
@@ -760,16 +760,37 @@ public class MainActivity extends Activity {
                 : WebSettings.LOAD_CACHE_ELSE_NETWORK);
     }
 
+    private static final Map<String, String> NO_CACHE_HEADERS = new HashMap<>();
+    static {
+        NO_CACHE_HEADERS.put("Cache-Control", "no-cache");
+        NO_CACHE_HEADERS.put("Pragma", "no-cache");
+    }
+
+    /** 在线加载主文档时强制向服务器校验，避免拿到缓存的旧页面。 */
+    private void loadFresh(WebView webView, String url) {
+        applyCacheMode(webView);
+        if (isOnline()) {
+            webView.loadUrl(url, NO_CACHE_HEADERS);
+        } else {
+            webView.loadUrl(url);
+        }
+    }
+
     private void reloadTab(int index) {
-        applyCacheMode(webViews[index]);
-        webViews[index].reload();
+        String url = webViews[index].getUrl();
+        if (url != null && isOnline()) {
+            loadFresh(webViews[index], url);
+        } else {
+            applyCacheMode(webViews[index]);
+            webViews[index].reload();
+        }
     }
 
     // ---------- 自动检查更新 ----------
 
-    private void checkForUpdate() {
+    private void checkForUpdate(boolean force) {
         long now = System.currentTimeMillis();
-        if (now - lastUpdateCheck < 30 * 60 * 1000L) return;
+        if (!force && now - lastUpdateCheck < 30 * 60 * 1000L) return;
         lastUpdateCheck = now;
         new Thread(() -> {
             HttpURLConnection conn = null;
@@ -801,12 +822,7 @@ public class MainActivity extends Activity {
                     latestApkUrl = apk;
                     runOnUiThread(() -> {
                         if (updateDot != null) updateDot.setVisibility(View.VISIBLE);
-                        SharedPreferences prefs = getSharedPreferences(
-                                "update", MODE_PRIVATE);
-                        if (!remote.equals(prefs.getString("prompted", null))) {
-                            prefs.edit().putString("prompted", remote).apply();
-                            showUpdateDialog();
-                        }
+                        if (force) showUpdateDialog();
                     });
                 }
             } catch (Exception ignored) {
@@ -948,8 +964,7 @@ public class MainActivity extends Activity {
                     String[] parts = entries.get(which).split("\n", 2);
                     if (parts.length == 2) {
                         loaded[currentTab] = true;
-                        applyCacheMode(webViews[currentTab]);
-                        webViews[currentTab].loadUrl(parts[1]);
+                        loadFresh(webViews[currentTab], parts[1]);
                     }
                 })
                 .create();
@@ -1051,8 +1066,7 @@ public class MainActivity extends Activity {
         }
         if (!loaded[index]) {
             loaded[index] = true;
-            applyCacheMode(webViews[index]);
-            webViews[index].loadUrl(URLS[index]);
+            loadFresh(webViews[index], URLS[index]);
         }
     }
 
@@ -1107,7 +1121,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         webViews[currentTab].onResume();
-        checkForUpdate();
+        checkForUpdate(false);
     }
 
     @Override
