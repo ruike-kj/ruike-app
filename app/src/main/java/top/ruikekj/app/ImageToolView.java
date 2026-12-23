@@ -76,6 +76,7 @@ public class ImageToolView extends ScrollView {
     private final int colorMuted;
     private final int colorAccent = 0xFFFF8A3D;
 
+    private boolean processing;
     private String format = "keep"; // keep/jpeg/png/webp
     private int quality = 80;
     private String sizeMode = "orig"; // orig/width/percent
@@ -230,7 +231,7 @@ public class ImageToolView extends ScrollView {
         root.addView(process, pp);
 
         progress = new ProgressBar(getContext());
-        progress.setVisibility(View.GONE);
+        progress.setVisibility(processing ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(dp(40), dp(40));
         prp.gravity = Gravity.CENTER_HORIZONTAL;
         prp.topMargin = dp(14);
@@ -296,11 +297,13 @@ public class ImageToolView extends ScrollView {
 
     public void addImages(List<Uri> uris) {
         new Thread(() -> {
+            // 先收进本地列表，回主线程再并入，避免与界面遍历/清空撞车
+            List<Item> loaded = new ArrayList<>();
             for (Uri uri : uris) {
                 Item item = readItem(uri);
-                if (item != null) items.add(item);
+                if (item != null) loaded.add(item);
             }
-            post(this::renderList);
+            post(() -> { items.addAll(loaded); renderList(); });
         }).start();
     }
 
@@ -488,6 +491,7 @@ public class ImageToolView extends ScrollView {
     }
 
     private void processAll() {
+        if (processing) return; // 防连点重入
         if (items.isEmpty()) {
             Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
             return;
@@ -495,20 +499,27 @@ public class ImageToolView extends ScrollView {
         int maxWidth = "width".equals(sizeMode) ? parseInt(widthInput, 0) : 0;
         int percent = "percent".equals(sizeMode) ? parseInt(percentInput, 100) : 100;
         int targetKb = parseInt(targetInput, 0);
+        // 整批用同一份设置快照，处理中途改格式/质量不影响这一批
+        String formatSnapshot = format;
+        int qualitySnapshot = quality;
+        processing = true;
         progress.setVisibility(View.VISIBLE);
         java.util.List<Item> snapshot = new ArrayList<>(items);
         new Thread(() -> {
             for (Item item : snapshot) {
-                processItem(item, maxWidth, percent, targetKb);
+                processItem(item, maxWidth, percent, targetKb,
+                        formatSnapshot, qualitySnapshot);
             }
             post(() -> {
+                processing = false;
                 progress.setVisibility(View.GONE);
                 renderList();
             });
         }).start();
     }
 
-    private void processItem(Item item, int maxWidth, int percent, int targetKb) {
+    private void processItem(Item item, int maxWidth, int percent, int targetKb,
+                             String format, int quality) {
         item.note = "";
         item.keptOriginal = false;
         item.savedUri = null;
@@ -566,9 +577,10 @@ public class ImageToolView extends ScrollView {
                 bitmap = flat;
             }
             byte[] encoded = encode(bitmap, outFormat, quality, targetKb);
-            if (targetKb > 0 && "png".equals(outFormat)
-                    && encoded.length > targetKb * 1024L) {
-                item.note = "PNG 是无损格式，压不到目标大小，可改选 JPG/WebP";
+            if (targetKb > 0 && encoded.length > targetKb * 1024L) {
+                item.note = "png".equals(outFormat)
+                        ? "PNG 是无损格式，压不到目标大小，可改选 JPG/WebP"
+                        : "已压到最小，仍超过目标大小，可再缩小尺寸";
             }
             if (encoded == null) {
                 item.note = "编码失败，已跳过";
@@ -660,9 +672,11 @@ public class ImageToolView extends ScrollView {
             int low = 5;
             int high = q;
             byte[] best = result;
+            byte[] smallest = result;
             while (low <= high) {
                 int mid = (low + high) / 2;
                 byte[] attempt = compress(bitmap, compressFormat, mid);
+                if (attempt.length < smallest.length) smallest = attempt;
                 if (attempt.length <= targetKb * 1024L) {
                     best = attempt;
                     low = mid + 1;
@@ -670,7 +684,8 @@ public class ImageToolView extends ScrollView {
                     high = mid - 1;
                 }
             }
-            result = best;
+            // 达标用达标里质量最高的；压不到目标就返回最小的那张
+            result = best.length <= targetKb * 1024L ? best : smallest;
         }
         return result;
     }

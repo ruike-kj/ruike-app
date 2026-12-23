@@ -301,8 +301,15 @@ public class BlogReaderView extends FrameLayout {
     }
 
     private final java.util.List<TextView> articleBlocks = new ArrayList<>();
+    // 只留最近 12 张，防长文章把内存吃满
     private final java.util.Map<String, Bitmap> bitmapCache =
-            new java.util.HashMap<>();
+            new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, Bitmap> eldest) {
+                    return size() > 12;
+                }
+            };
 
     /** Html.fromHtml 不认的标签先转成它认的：列表加圆点、表格拆行、引用缩进。 */
     private String normalizeHtml(String html) {
@@ -351,7 +358,18 @@ public class BlogReaderView extends FrameLayout {
         body.addView(block);
     }
 
-    private void addImageBlock(LinearLayout body, String source) {
+    private String resolveImageUrl(String source) {
+        String url = source.replace("&amp;", "&").trim();
+        if (url.startsWith("//")) return "https:" + url;
+        if (url.startsWith("/")) return "https://blog.ruikekj.top" + url;
+        if (url.startsWith("http://blog.ruikekj.top")) {
+            return "https://" + url.substring("http://".length());
+        }
+        return url;
+    }
+
+    private void addImageBlock(LinearLayout body, String rawSource) {
+        String source = resolveImageUrl(rawSource);
         android.widget.ImageView image = new android.widget.ImageView(getContext());
         image.setAdjustViewBounds(true);
         image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
@@ -371,17 +389,38 @@ public class BlogReaderView extends FrameLayout {
                         new URL(source).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.7");
-                Bitmap bitmap;
-                try (InputStream in = conn.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(in);
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.9.0");
+                byte[] bytes;
+                try (InputStream in = conn.getInputStream();
+                     java.io.ByteArrayOutputStream out =
+                             new java.io.ByteArrayOutputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    bytes = out.toByteArray();
                 }
-                if (bitmap == null) return;
+                // 按显示尺寸采样解码，原图再大也不全尺寸进内存
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                int sample = 1;
+                while (Math.max(bounds.outWidth, bounds.outHeight) / sample
+                        > 1024) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                Bitmap bitmap = BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.length, opts);
+                if (bitmap == null) {
+                    post(() -> image.setVisibility(View.GONE));
+                    return;
+                }
                 post(() -> {
                     bitmapCache.put(source, bitmap);
                     showBitmap(image, bitmap);
                 });
             } catch (Exception ignored) {
+                // 加载失败收起占位，不留大空白
+                post(() -> image.setVisibility(View.GONE));
             }
         }).start();
     }
@@ -412,7 +451,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.8.7");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.9.0");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
