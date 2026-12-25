@@ -68,6 +68,7 @@ public class ImageToolView extends ScrollView {
         Uri savedUri;
         boolean keptOriginal;
         boolean synthetic; // 拼图结果，没有原图 uri
+        String watermarkApplied; // 结果里已烘焙的水印 "文字|位置"，空串=无水印
         String note = "";
     }
 
@@ -98,6 +99,12 @@ public class ImageToolView extends ScrollView {
     private TextView previewHint;
     private Bitmap previewBitmap;
     private Item previewItem;
+    private Item previewTarget; // 预览盯住的那张（新选图/拼图/处理完成时更新）
+    private Bitmap previewBase;
+    private Item previewBaseItem;
+    private byte[] previewBaseResult;
+    private boolean previewBaseFromResult;
+    private int listGeneration; // 清空列表后让进行中的拼图作废
     private boolean watermarkOn = true;
     private String toolMode = "compress"; // compress / watermark
     private boolean scrollTopOnBuild;
@@ -405,7 +412,11 @@ public class ImageToolView extends ScrollView {
                 Item item = readItem(uri);
                 if (item != null) loaded.add(item);
             }
-            post(() -> { items.addAll(loaded); renderList(); });
+            post(() -> {
+                items.addAll(loaded);
+                if (!loaded.isEmpty()) previewTarget = loaded.get(0);
+                renderList();
+            });
         }).start();
     }
 
@@ -508,7 +519,14 @@ public class ImageToolView extends ScrollView {
         TextView clear = text("清空列表", 14, colorMuted, false);
         clear.setGravity(Gravity.CENTER);
         clear.setPadding(0, dp(16), 0, dp(6));
-        clear.setOnClickListener(v -> { items.clear(); renderList(); });
+        clear.setOnClickListener(v -> {
+            items.clear();
+            previewTarget = null;
+            previewBase = null;
+            previewBaseItem = null;
+            listGeneration++;
+            renderList();
+        });
         listBox.addView(clear);
     }
 
@@ -551,10 +569,11 @@ public class ImageToolView extends ScrollView {
         }
         if (!item.note.isEmpty()) meta += "\n" + item.note;
         info.addView(text(meta, 12, colorMuted, false));
-        if (item.result != null) {
+        {
             LinearLayout row = new LinearLayout(getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setPadding(0, dp(8), 0, 0);
+            if (item.result != null) {
             TextView save = text("保存", 14, colorAccent, true);
             save.setPadding(0, 0, dp(22), 0);
             save.setOnClickListener(v -> {
@@ -568,8 +587,13 @@ public class ImageToolView extends ScrollView {
             share.setPadding(0, 0, dp(22), 0);
             share.setOnClickListener(v -> shareItem(item));
             row.addView(share);
+            }
             TextView remove = text("移除", 14, colorMuted, false);
-            remove.setOnClickListener(v -> { items.remove(item); renderList(); });
+            remove.setOnClickListener(v -> {
+                items.remove(item);
+                if (previewTarget == item) previewTarget = null;
+                renderList();
+            });
             row.addView(remove);
             info.addView(row);
         }
@@ -579,8 +603,8 @@ public class ImageToolView extends ScrollView {
     }
 
     private Item pickPreviewItem() {
-        for (Item item : items) {
-            if (item.synthetic && item.result != null) return item;
+        if (previewTarget != null && items.contains(previewTarget)) {
+            return previewTarget;
         }
         for (Item item : items) {
             if (!item.synthetic) return item;
@@ -588,41 +612,107 @@ public class ImageToolView extends ScrollView {
         return items.isEmpty() ? null : items.get(0);
     }
 
+    private String currentWatermarkText() {
+        if (!watermarkOn || watermarkInput == null) return "";
+        return watermarkInput.getText().toString().trim();
+    }
+
+    private String currentWatermarkKey() {
+        String text = currentWatermarkText();
+        return text.isEmpty() ? "" : text + "|" + watermarkPos;
+    }
+
+    // 处理完又改了水印设置：列表里的结果已过期，预览/下载按新设置走
+    private boolean previewStale(Item item) {
+        return item.result != null && !item.synthetic
+                && item.watermarkApplied != null
+                && !item.watermarkApplied.equals(currentWatermarkKey());
+    }
+
+    private Bitmap decodeBytesSampled(byte[] data, int maxLong) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / sample > maxLong) {
+            sample *= 2;
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    }
+
+    private Bitmap decodeUriSampled(Item item, int maxLong) {
+        try {
+            int sample = 1;
+            while (Math.max(item.width, item.height) / sample > maxLong) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bitmap;
+            try (InputStream in = getContext().getContentResolver()
+                    .openInputStream(item.uri)) {
+                bitmap = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (bitmap != null) bitmap = applyExifRotation(item.uri, bitmap);
+            return bitmap;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void refreshPreview() {
         if (previewImage == null || !"watermark".equals(toolMode)) return;
         previewItem = pickPreviewItem();
         if (previewItem == null) {
             previewBitmap = null;
+            previewBase = null;
+            previewBaseItem = null;
             previewImage.setImageBitmap(null);
             previewHint.setText("先选择图片，这里会实时预览水印效果；拼图完成后预览拼图结果。");
             return;
         }
-        Bitmap base = null;
-        if (previewItem.result != null) {
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 2;
-            base = BitmapFactory.decodeByteArray(previewItem.result, 0,
-                    previewItem.result.length, opts);
+        boolean stale = previewStale(previewItem);
+        boolean useResult = previewItem.result != null && !stale;
+        Bitmap base;
+        if (previewBase != null && previewBaseItem == previewItem
+                && previewBaseFromResult == useResult
+                && (!useResult || previewBaseResult == previewItem.result)) {
+            base = previewBase;
+        } else if (useResult) {
+            // 按长边约 1024 解码，水印比例和成品一致，大图也不糊
+            base = decodeBytesSampled(previewItem.result, 1024);
+            if (base == null) base = previewItem.thumb;
+            previewBase = base;
+            previewBaseItem = previewItem;
+            previewBaseResult = previewItem.result;
+            previewBaseFromResult = true;
+        } else {
+            base = previewItem.uri != null
+                    ? decodeUriSampled(previewItem, 1024) : null;
+            if (base == null) base = previewItem.thumb;
+            previewBase = base;
+            previewBaseItem = previewItem;
+            previewBaseResult = null;
+            previewBaseFromResult = false;
         }
-        if (base == null) base = previewItem.thumb;
         if (base == null) {
             previewHint.setText("这张图预览不了，换一张试试。");
             return;
         }
-        boolean showWatermark = watermarkOn && previewItem.result == null
-                && watermarkInput != null
-                && !watermarkInput.getText().toString().trim().isEmpty();
-        previewBitmap = showWatermark
-                ? drawWatermark(base,
-                        watermarkInput.getText().toString().trim(),
-                        watermarkPos)
+        String wmText = currentWatermarkText();
+        previewBitmap = !useResult && !wmText.isEmpty()
+                ? drawWatermark(base, wmText, watermarkPos)
                 : base;
         previewImage.setImageBitmap(previewBitmap);
         previewHint.setText(previewItem.synthetic
-                ? "拼图结果预览，点图看大图，可直接下载。"
-                : previewItem.result != null
-                        ? "处理结果预览，点图看大图，可直接下载。"
-                        : "水印效果预览（第一张图），改文字或位置实时变化，点图看大图。");
+                ? "拼图结果预览，点图看大图，可直接下载；改水印设置需重新拼图。"
+                : stale
+                        ? "水印设置已改，预览是新效果；点「下载预览图」按新设置生成，点「开始加水印」更新列表结果。"
+                        : previewItem.result != null
+                                ? "处理结果预览，点图看大图，可直接下载。"
+                                : "水印效果预览，改文字或位置实时变化，点图看大图。");
     }
 
     private void showLargePreview() {
@@ -634,18 +724,25 @@ public class ImageToolView extends ScrollView {
     }
 
     private void showItemLarge(Item item) {
-        Bitmap bitmap = null;
-        if (item.result != null) {
-            bitmap = BitmapFactory.decodeByteArray(item.result, 0,
-                    item.result.length);
-        }
-        if (bitmap == null) bitmap = item.thumb;
-        if (bitmap == null) {
-            Toast.makeText(getContext(), "这张图预览不了",
-                    Toast.LENGTH_SHORT).show();
-            return;
-        }
-        showBitmapDialog(bitmap, item);
+        new Thread(() -> {
+            Bitmap bitmap = null;
+            if (item.result != null) {
+                bitmap = decodeBytesSampled(item.result, 2048);
+            }
+            if (bitmap == null && item.uri != null) {
+                bitmap = decodeUriSampled(item, 2048);
+            }
+            if (bitmap == null) bitmap = item.thumb;
+            Bitmap shown = bitmap;
+            post(() -> {
+                if (shown == null) {
+                    Toast.makeText(getContext(), "这张图预览不了",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    showBitmapDialog(shown, item);
+                }
+            });
+        }).start();
     }
 
     private void showBitmapDialog(Bitmap bitmap, Item item) {
@@ -697,12 +794,17 @@ public class ImageToolView extends ScrollView {
     }
 
     private void downloadPreview() {
+        if (processing) {
+            Toast.makeText(getContext(), "正在处理，等一下再下载",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         Item item = previewItem;
         if (item == null) {
             Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (item.result != null) {
+        if (item.result != null && !previewStale(item)) {
             Uri uri = saveItem(item);
             Toast.makeText(getContext(),
                     uri != null ? "已保存到相册" : "保存失败",
@@ -710,8 +812,7 @@ public class ImageToolView extends ScrollView {
             return;
         }
         // 还没处理：按当前水印设置生成一张保存到相册
-        String wm = watermarkOn && watermarkInput != null
-                ? watermarkInput.getText().toString().trim() : "";
+        String wm = currentWatermarkText();
         String pos = watermarkPos;
         Toast.makeText(getContext(), "正在生成预览图…",
                 Toast.LENGTH_SHORT).show();
@@ -724,7 +825,8 @@ public class ImageToolView extends ScrollView {
                 Item out = new Item();
                 out.synthetic = true;
                 String base = item.name.replaceAll("\\.[^.]+$", "");
-                out.name = base + "_水印.jpg";
+                out.name = base + (wm.isEmpty() ? "_预览.jpg" : "_水印.jpg");
+                out.watermarkApplied = wm.isEmpty() ? "" : wm + "|" + pos;
                 out.resultName = out.name;
                 out.resultMime = "image/jpeg";
                 out.result = encode(bitmap, "jpeg", 92, 0);
@@ -789,6 +891,14 @@ public class ImageToolView extends ScrollView {
             post(() -> {
                 processing = false;
                 progress.setVisibility(View.GONE);
+                if (!compressMode) {
+                    for (Item item : snapshot) {
+                        if (!item.synthetic && items.contains(item)) {
+                            previewTarget = item;
+                            break;
+                        }
+                    }
+                }
                 renderList();
             });
         }).start();
@@ -802,6 +912,8 @@ public class ImageToolView extends ScrollView {
         item.note = "";
         item.keptOriginal = false;
         item.savedUri = null;
+        item.watermarkApplied = hasWatermark
+                ? watermark + "|" + watermarkPos : "";
         try {
             String mime = getContext().getContentResolver().getType(item.uri);
             String outFormat = format;
@@ -891,7 +1003,7 @@ public class ImageToolView extends ScrollView {
         Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
         Canvas canvas = new Canvas(out);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float size = Math.max(28f, out.getWidth() * 0.04f);
+        float size = Math.max(12f, out.getWidth() * 0.04f);
         paint.setTextSize(size);
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setColor(Color.WHITE);
@@ -899,6 +1011,14 @@ public class ImageToolView extends ScrollView {
         paint.setShadowLayer(size * 0.12f, 0, size * 0.05f,
                 Color.argb(160, 0, 0, 0));
         float tw = paint.measureText(text);
+        if (tw > out.getWidth() * 0.92f) {
+            // 长水印文字缩小到放得下，不被裁掉
+            size *= out.getWidth() * 0.92f / tw;
+            paint.setTextSize(size);
+            paint.setShadowLayer(size * 0.12f, 0, size * 0.05f,
+                    Color.argb(160, 0, 0, 0));
+            tw = paint.measureText(text);
+        }
         float pad = size * 0.7f;
         float x;
         float y;
@@ -928,6 +1048,7 @@ public class ImageToolView extends ScrollView {
         String wmSnapshot = watermarkOn && watermarkInput != null
                 ? watermarkInput.getText().toString().trim() : "";
         String posSnapshot = watermarkPos;
+        int generation = listGeneration;
         processing = true;
         progress.setVisibility(View.VISIBLE);
         new Thread(() -> {
@@ -945,11 +1066,16 @@ public class ImageToolView extends ScrollView {
             post(() -> {
                 processing = false;
                 progress.setVisibility(View.GONE);
-                if (result != null) {
+                if (result != null && generation == listGeneration) {
                     items.add(0, result);
+                    previewTarget = result;
                     renderList();
                     Toast.makeText(getContext(),
                             "拼图完成，在列表最上面，可保存或分享",
+                            Toast.LENGTH_SHORT).show();
+                } else if (result != null) {
+                    Toast.makeText(getContext(),
+                            "列表已清空，拼图未加入",
                             Toast.LENGTH_SHORT).show();
                 } else {
                     Toast.makeText(getContext(),
@@ -1060,7 +1186,9 @@ public class ImageToolView extends ScrollView {
         item.width = canvasBitmap.getWidth();
         item.height = canvasBitmap.getHeight();
         item.origSize = origTotal;
-        item.result = encode(canvasBitmap, "jpeg", quality, 0);
+        item.watermarkApplied = wm == null || wm.isEmpty()
+                ? "" : wm + "|" + pos;
+        item.result = encode(canvasBitmap, "jpeg", 92, 0);
         item.note = "拼图结果 " + item.width + "×" + item.height;
         int sample = 1;
         while (Math.max(item.width, item.height) / sample > 256) sample *= 2;
