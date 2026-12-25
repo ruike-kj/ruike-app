@@ -51,6 +51,7 @@ import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.GeolocationPermissions;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -98,6 +99,9 @@ public class MainActivity extends Activity {
     private static final int TAB_COUNT = TITLES.length;
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int NOTIFICATION_REQUEST = 1002;
+    private static final int LOCATION_REQUEST = 1003;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
     private static final String UPDATE_API =
             "https://api.github.com/repos/ruike-kj/ruike-app/releases/latest";
 
@@ -729,6 +733,7 @@ public class MainActivity extends Activity {
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setLoadWithOverviewMode(true);
@@ -741,7 +746,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.10.4");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.10.5");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -816,6 +821,12 @@ public class MainActivity extends Activity {
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin,
+                    GeolocationPermissions.Callback callback) {
+                handleGeolocationRequest(origin, callback);
+            }
+
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 if (index == currentTab) {
@@ -1589,6 +1600,67 @@ public class MainActivity extends Activity {
         view.evaluateJavascript(js, null);
     }
 
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void handleGeolocationRequest(String origin,
+            GeolocationPermissions.Callback callback) {
+        // 只给自己的站点精准定位，其他网页一律拒绝
+        String host = origin == null ? "" : Uri.parse(origin).getHost();
+        boolean own = host != null && (host.equals("ruikekj.top")
+                || host.endsWith(".ruikekj.top"));
+        if (!own) {
+            callback.invoke(origin, false, false);
+            return;
+        }
+        if (hasLocationPermission()) {
+            callback.invoke(origin, true, false);
+            return;
+        }
+        pendingGeoOrigin = origin;
+        pendingGeoCallback = callback;
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION},
+                LOCATION_REQUEST);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions,
+                grantResults);
+        if (requestCode != LOCATION_REQUEST) return;
+        boolean granted = hasLocationPermission();
+        if (pendingGeoCallback != null) {
+            pendingGeoCallback.invoke(pendingGeoOrigin, granted, false);
+            pendingGeoCallback = null;
+            pendingGeoOrigin = null;
+        }
+        Toast.makeText(this, granted
+                ? "位置权限已允许，刷新主页看精准位置"
+                : "未允许位置权限，主页将用 IP 定位",
+                Toast.LENGTH_SHORT).show();
+        if (granted && webViews[0] != null) webViews[0].reload();
+    }
+
+    private void requestLocationPermission() {
+        if (hasLocationPermission()) {
+            Toast.makeText(this, "位置权限已允许", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingGeoCallback = null;
+        pendingGeoOrigin = null;
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION},
+                LOCATION_REQUEST);
+    }
+
     private void showSettings() {
         SharedPreferences prefs = settingsPrefs();
         int zoom = prefs.getInt("text_zoom", 100);
@@ -1601,10 +1673,11 @@ public class MainActivity extends Activity {
                 "博客新文章通知：" + (prefs.getBoolean("notify_enabled", true) ? "开" : "关"),
                 "清除网页缓存",
                 "添加桌面小组件",
+                "位置权限（主页精准定位）：" + (hasLocationPermission() ? "已允许" : "未允许，点按申请"),
                 "检查更新",
-                "关于你睿来啦 v1.10.4"};
+                "关于你睿来啦 v1.10.5"};
         showListSheet("设置", items,
-                new String[]{"A", "▦", "☾", "♪", "✕", "▣", "↻", "♥"},
+                new String[]{"A", "▦", "☾", "♪", "✕", "▣", "◎", "↻", "♥"},
                 which -> {
                     switch (which) {
                         case 0: {
@@ -1646,10 +1719,13 @@ public class MainActivity extends Activity {
                             pinWidget();
                             break;
                         case 6:
+                            requestLocationPermission();
+                            break;
+                        case 7:
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.10.4",
+                            showActionSheet("你睿来啦 v1.10.5",
                                     "主页 / 博客 / 导航 / 工具 / 更新五合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
