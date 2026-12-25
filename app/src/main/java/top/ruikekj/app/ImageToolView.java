@@ -1,6 +1,7 @@
 package top.ruikekj.app;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -24,6 +25,9 @@ import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -90,6 +94,10 @@ public class ImageToolView extends ScrollView {
     private EditText percentInput;
     private EditText targetInput;
     private EditText watermarkInput;
+    private ImageView previewImage;
+    private TextView previewHint;
+    private Bitmap previewBitmap;
+    private Item previewItem;
     private boolean watermarkOn = true;
     private String toolMode = "compress"; // compress / watermark
     private String watermarkPos = "br"; // br/bl/center
@@ -254,6 +262,15 @@ public class ImageToolView extends ScrollView {
             watermarkInput.setSingleLine(true);
             watermarkInput.setBackground(rounded(colorCard, 14));
             watermarkInput.setPadding(dp(16), dp(12), dp(16), dp(12));
+            watermarkInput.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s,
+                        int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s,
+                        int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable e) {
+                    refreshPreview();
+                }
+            });
             root.addView(watermarkInput, inputParams());
             LinearLayout posRow = chipRow();
             posRow.setPadding(0, dp(10), 0, 0);
@@ -272,6 +289,32 @@ public class ImageToolView extends ScrollView {
         addChip(collageRow, "横向长图", false, () -> makeCollage("horizontal"));
         addChip(collageRow, "九宫格", false, () -> makeCollage("grid"));
         root.addView(collageRow);
+
+        root.addView(sectionTitle("预览"));
+        previewImage = new ImageView(getContext());
+        previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        previewImage.setBackground(rounded(colorCard, 16));
+        previewImage.setPadding(dp(8), dp(8), dp(8), dp(8));
+        previewImage.setOnClickListener(v -> showLargePreview());
+        root.addView(previewImage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+        previewHint = text("", 13, colorMuted, false);
+        previewHint.setPadding(0, dp(8), 0, 0);
+        root.addView(previewHint);
+        LinearLayout previewActions = new LinearLayout(getContext());
+        previewActions.setOrientation(LinearLayout.HORIZONTAL);
+        previewActions.setPadding(0, dp(10), 0, 0);
+        TextView viewLarge = actionButton("查看大图");
+        viewLarge.setOnClickListener(v -> showLargePreview());
+        previewActions.addView(viewLarge, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView downloadPreview = actionButton("下载预览图");
+        LinearLayout.LayoutParams dplp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dplp.leftMargin = dp(10);
+        downloadPreview.setOnClickListener(v -> downloadPreview());
+        previewActions.addView(downloadPreview, dplp);
+        root.addView(previewActions);
         }
 
         TextView process = text("compress".equals(toolMode)
@@ -301,6 +344,7 @@ public class ImageToolView extends ScrollView {
         listBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(listBox);
         renderList();
+        refreshPreview();
         post(() -> scrollTo(0, keepScroll));
     }
 
@@ -413,6 +457,8 @@ public class ImageToolView extends ScrollView {
 
     private void renderList() {
         if (listBox == null) return;
+        // 列表变化后预览跟着变（build 里也会再刷一次，无副作用）
+        post(this::refreshPreview);
         listBox.removeAllViews();
         if (items.isEmpty()) {
             TextView empty = text("还没有选择图片。也可以在相册里分享图片到「你睿来啦」直接处理。",
@@ -486,6 +532,7 @@ public class ImageToolView extends ScrollView {
         ImageView thumb = new ImageView(getContext());
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (item.thumb != null) thumb.setImageBitmap(item.thumb);
+        thumb.setOnClickListener(v -> showItemLarge(item));
         card.addView(thumb, new LinearLayout.LayoutParams(dp(56), dp(56)));
 
         LinearLayout info = new LinearLayout(getContext());
@@ -527,6 +574,169 @@ public class ImageToolView extends ScrollView {
         card.addView(info, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return card;
+    }
+
+    private Item pickPreviewItem() {
+        for (Item item : items) {
+            if (item.synthetic && item.result != null) return item;
+        }
+        for (Item item : items) {
+            if (!item.synthetic) return item;
+        }
+        return items.isEmpty() ? null : items.get(0);
+    }
+
+    private void refreshPreview() {
+        if (previewImage == null || !"watermark".equals(toolMode)) return;
+        previewItem = pickPreviewItem();
+        if (previewItem == null) {
+            previewBitmap = null;
+            previewImage.setImageBitmap(null);
+            previewHint.setText("先选择图片，这里会实时预览水印效果；拼图完成后预览拼图结果。");
+            return;
+        }
+        Bitmap base = null;
+        if (previewItem.result != null) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 2;
+            base = BitmapFactory.decodeByteArray(previewItem.result, 0,
+                    previewItem.result.length, opts);
+        }
+        if (base == null) base = previewItem.thumb;
+        if (base == null) {
+            previewHint.setText("这张图预览不了，换一张试试。");
+            return;
+        }
+        boolean showWatermark = watermarkOn && previewItem.result == null
+                && watermarkInput != null
+                && !watermarkInput.getText().toString().trim().isEmpty();
+        previewBitmap = showWatermark
+                ? drawWatermark(base,
+                        watermarkInput.getText().toString().trim(),
+                        watermarkPos)
+                : base;
+        previewImage.setImageBitmap(previewBitmap);
+        previewHint.setText(previewItem.synthetic
+                ? "拼图结果预览，点图看大图，可直接下载。"
+                : previewItem.result != null
+                        ? "处理结果预览，点图看大图，可直接下载。"
+                        : "水印效果预览（第一张图），改文字或位置实时变化，点图看大图。");
+    }
+
+    private void showLargePreview() {
+        if (previewBitmap == null) {
+            Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showBitmapDialog(previewBitmap, previewItem);
+    }
+
+    private void showItemLarge(Item item) {
+        Bitmap bitmap = null;
+        if (item.result != null) {
+            bitmap = BitmapFactory.decodeByteArray(item.result, 0,
+                    item.result.length);
+        }
+        if (bitmap == null) bitmap = item.thumb;
+        if (bitmap == null) {
+            Toast.makeText(getContext(), "这张图预览不了",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showBitmapDialog(bitmap, item);
+    }
+
+    private void showBitmapDialog(Bitmap bitmap, Item item) {
+        Dialog dialog = new Dialog(getContext());
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(getContext());
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(0xFF000000);
+        panel.setPadding(dp(12), dp(12), dp(12), dp(16));
+        ImageView image = new ImageView(getContext());
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImageBitmap(bitmap);
+        panel.addView(image, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(12), 0, 0);
+        if (item != null && item.result != null) {
+            TextView save = text("下载到相册", 15, Color.WHITE, true);
+            save.setGravity(Gravity.CENTER);
+            save.setBackground(rounded(colorAccent, 14));
+            save.setPadding(0, dp(13), 0, dp(13));
+            save.setOnClickListener(v -> {
+                Uri uri = saveItem(item);
+                Toast.makeText(getContext(),
+                        uri != null ? "已保存到相册" : "保存失败",
+                        Toast.LENGTH_SHORT).show();
+            });
+            row.addView(save, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        TextView close = text("关闭", 15, Color.WHITE, true);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(rounded(0xFF2A2A2E, 14));
+        close.setPadding(0, dp(13), 0, dp(13));
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (row.getChildCount() > 0) clp.leftMargin = dp(10);
+        row.addView(close, clp);
+        panel.addView(row);
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        dialog.show();
+    }
+
+    private void downloadPreview() {
+        Item item = previewItem;
+        if (item == null) {
+            Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (item.result != null) {
+            Uri uri = saveItem(item);
+            Toast.makeText(getContext(),
+                    uri != null ? "已保存到相册" : "保存失败",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 还没处理：按当前水印设置生成一张保存到相册
+        String wm = watermarkOn && watermarkInput != null
+                ? watermarkInput.getText().toString().trim() : "";
+        String pos = watermarkPos;
+        Toast.makeText(getContext(), "正在生成预览图…",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                Bitmap bitmap = decodeFull(item, 0, 100);
+                if (bitmap == null) throw new Exception("decode");
+                bitmap = applyExifRotation(item.uri, bitmap);
+                if (!wm.isEmpty()) bitmap = drawWatermark(bitmap, wm, pos);
+                Item out = new Item();
+                out.synthetic = true;
+                String base = item.name.replaceAll("\\.[^.]+$", "");
+                out.name = base + "_水印.jpg";
+                out.resultName = out.name;
+                out.resultMime = "image/jpeg";
+                out.result = encode(bitmap, "jpeg", 92, 0);
+                post(() -> {
+                    Uri uri = saveItem(out);
+                    Toast.makeText(getContext(),
+                            uri != null ? "已保存到相册" : "保存失败",
+                            Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                post(() -> Toast.makeText(getContext(),
+                        "生成失败，换一张图试试", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     private String human(long bytes) {
