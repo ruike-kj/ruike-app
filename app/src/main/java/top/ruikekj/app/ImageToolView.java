@@ -100,6 +100,7 @@ public class ImageToolView extends ScrollView {
     private Item previewItem;
     private boolean watermarkOn = true;
     private String toolMode = "compress"; // compress / watermark
+    private boolean scrollTopOnBuild;
     private String watermarkPos = "br"; // br/bl/center
 
     public ImageToolView(android.content.Context context, Picker picker) {
@@ -152,7 +153,8 @@ public class ImageToolView extends ScrollView {
                 : targetInput.getText().toString();
         String keepWatermark = watermarkInput == null ? "Ruike"
                 : watermarkInput.getText().toString();
-        int keepScroll = getScrollY();
+        int keepScroll = scrollTopOnBuild ? 0 : getScrollY();
+        scrollTopOnBuild = false;
         removeAllViews();
         root = new LinearLayout(getContext());
         root.setOrientation(LinearLayout.VERTICAL);
@@ -178,9 +180,9 @@ public class ImageToolView extends ScrollView {
         LinearLayout modeRow = chipRow();
         modeRow.setPadding(0, dp(14), 0, dp(2));
         addChip(modeRow, "压缩转换", "compress".equals(toolMode),
-                () -> { toolMode = "compress"; build(); scrollTo(0, 0); });
+                () -> { toolMode = "compress"; scrollTopOnBuild = true; build(); });
         addChip(modeRow, "水印拼图", "watermark".equals(toolMode),
-                () -> { toolMode = "watermark"; build(); scrollTo(0, 0); });
+                () -> { toolMode = "watermark"; scrollTopOnBuild = true; build(); });
         root.addView(modeRow);
 
         if ("compress".equals(toolMode)) {
@@ -923,13 +925,16 @@ public class ImageToolView extends ScrollView {
                     Toast.LENGTH_SHORT).show();
             return;
         }
+        String wmSnapshot = watermarkOn && watermarkInput != null
+                ? watermarkInput.getText().toString().trim() : "";
+        String posSnapshot = watermarkPos;
         processing = true;
         progress.setVisibility(View.VISIBLE);
         new Thread(() -> {
             Item collage = null;
             String error = null;
             try {
-                collage = buildCollage(snapshot, mode);
+                collage = buildCollage(snapshot, mode, wmSnapshot, posSnapshot);
             } catch (OutOfMemoryError e) {
                 error = "图片太多太大，拼图内存不足";
             } catch (Exception e) {
@@ -955,8 +960,8 @@ public class ImageToolView extends ScrollView {
         }).start();
     }
 
-    private Item buildCollage(java.util.List<Item> src, String mode)
-            throws Exception {
+    private Item buildCollage(java.util.List<Item> src, String mode,
+                              String wm, String pos) throws Exception {
         java.util.List<Bitmap> bitmaps = new ArrayList<>();
         long origTotal = 0;
         for (Item item : src) {
@@ -1044,11 +1049,8 @@ public class ImageToolView extends ScrollView {
                 y += b.getHeight() + gap;
             }
         }
-        if (watermarkOn && watermarkInput != null) {
-            String wm = watermarkInput.getText().toString().trim();
-            if (!wm.isEmpty()) {
-                canvasBitmap = drawWatermark(canvasBitmap, wm, watermarkPos);
-            }
+        if (wm != null && !wm.isEmpty()) {
+            canvasBitmap = drawWatermark(canvasBitmap, wm, pos);
         }
         Item item = new Item();
         item.synthetic = true;

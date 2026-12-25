@@ -389,7 +389,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(source).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.10.2");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.10.3");
                 byte[] bytes;
                 try (InputStream in = conn.getInputStream();
                      java.io.ByteArrayOutputStream out =
@@ -451,7 +451,7 @@ public class BlogReaderView extends FrameLayout {
                         new URL(FEED_URL).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", "RuikeApp/1.10.2");
+                conn.setRequestProperty("User-Agent", "RuikeApp/1.10.3");
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(),
