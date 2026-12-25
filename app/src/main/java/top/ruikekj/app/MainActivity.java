@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
     private BlogReaderView blogNativeView;
     private NavView navNativeView;
     private ImageToolView imageToolView;
+    private UpdateView updateNativeView;
     private int statusInsetPx;
     private int navInsetPx;
     private View fabView;
@@ -282,6 +283,7 @@ public class MainActivity extends Activity {
             blogNativeView.openUrlWhenReady(url);
             return;
         }
+        if (tab == 4) return; // 更新页原生，不加载外部链接
         if (webViews[tab] == null) return;
         loaded[tab] = true;
         loadFresh(webViews[tab], url);
@@ -314,7 +316,7 @@ public class MainActivity extends Activity {
 
         FrameLayout content = new FrameLayout(this);
         for (int i = 0; i < TAB_COUNT; i++) {
-            if (i == 1 || i == 2 || i == 3) continue; // 原生标签没有 WebView
+            if (i == 1 || i == 2 || i == 3 || i == 4) continue; // 原生标签没有 WebView
             webViews[i] = createWebView(i);
             webViews[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             content.addView(webViews[i], new FrameLayout.LayoutParams(
@@ -345,6 +347,13 @@ public class MainActivity extends Activity {
         });
         imageToolView.setVisibility(View.GONE);
         content.addView(imageToolView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        updateNativeView = new UpdateView(this, currentVersion(), url ->
+                startDownload(url, null, null,
+                        "application/vnd.android.package-archive"));
+        updateNativeView.setVisibility(View.GONE);
+        content.addView(updateNativeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         errorOverlay = buildErrorOverlay();
@@ -430,6 +439,7 @@ public class MainActivity extends Activity {
             blogNativeView.setTopInset(top);
             navNativeView.setTopInset(top);
             imageToolView.setTopInset(top);
+            updateNativeView.setTopInset(top);
             for (WebView webView : webViews) {
                 if (webView != null) injectStatusPad(webView);
             }
@@ -512,7 +522,7 @@ public class MainActivity extends Activity {
 
     private void preloadTab(int index) {
         // 只在后台预加载网页，绝不改变当前显示的标签
-        if (index == 1 || index == 2 || index == 3) return;
+        if (index == 1 || index == 2 || index == 3 || index == 4) return;
         if (!loaded[index]) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
@@ -665,6 +675,7 @@ public class MainActivity extends Activity {
                     if (index == 1) blogNativeView.scrollTop();
                     else if (index == 2) navNativeView.scrollTop();
                     else if (index == 3) imageToolView.scrollTo(0, 0);
+                    else if (index == 4) updateNativeView.scrollTop();
                     else webViews[index].scrollTo(0, 0);
                     Toast.makeText(this, "已回到顶部", Toast.LENGTH_SHORT).show();
                     return;
@@ -672,7 +683,7 @@ public class MainActivity extends Activity {
                 boolean wasCurrent = index == currentTab;
                 // 原生博客/导航没有 loaded 标记，点标签一律刷新并清搜索，
                 // 否则从别的标签切回来时搜索词还留着（v1.7.4 只修了已在当前页的情况）
-                boolean wasLoaded = loaded[index] || index == 1 || index == 2;
+                boolean wasLoaded = loaded[index] || index == 1 || index == 2 || index == 4;
                 selectTab(index);
                 if (wasLoaded) {
                     errorOverlay.setVisibility(View.GONE);
@@ -692,6 +703,9 @@ public class MainActivity extends Activity {
                     navNativeView.goHome();
                 } else if (index == 3) {
                     imageToolView.scrollTo(0, 0);
+                } else if (index == 4) {
+                    updateNativeView.scrollTop();
+                    updateNativeView.refresh();
                 } else {
                     loaded[index] = true;
                     loadFresh(webViews[index], URLS[index]);
@@ -727,7 +741,7 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.9.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " RuikeApp/1.10.0");
         applyReadingSettings(settings);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
@@ -980,6 +994,10 @@ public class MainActivity extends Activity {
         }
         if (index == 3) {
             return; // 工具页不刷新，保留已选图片
+        }
+        if (index == 4) {
+            updateNativeView.refresh();
+            return;
         }
         String url = webViews[index].getUrl();
         if (url != null && isOnline()) {
@@ -1402,15 +1420,18 @@ public class MainActivity extends Activity {
         boolean blog = currentTab == 1;
         boolean nav = currentTab == 2;
         boolean tool = currentTab == 3;
+        boolean update = currentTab == 4;
         String title = blog ? blogNativeView.currentTitle()
                 : nav ? navNativeView.currentTitle()
                 : tool ? "图片工具"
+                : update ? "更新"
                 : current.getTitle() != null ? current.getTitle() : TITLES[currentTab];
         String url = blog ? blogNativeView.currentUrl()
                 : nav ? navNativeView.currentUrl()
                 : tool ? "https://img.ruikekj.top/"
+                : update ? "https://github.com/ruike-kj/ruike-app/releases"
                 : current.getUrl() != null ? current.getUrl() : URLS[currentTab];
-        View shown = blog ? blogNativeView : nav ? navNativeView : tool ? imageToolView : current;
+        View shown = blog ? blogNativeView : nav ? navNativeView : tool ? imageToolView : update ? updateNativeView : current;
         String[] items = {"分享本页", "截图分享", "收藏本页",
                 "我的收藏", "浏览历史", "页内查找", "搜索博客", "朗读本页",
                 "回到顶部", "设置"};
@@ -1423,10 +1444,10 @@ public class MainActivity extends Activity {
                         case 2: addFavorite(title, url); break;
                         case 3: showFavorites(); break;
                         case 4: showHistory(); break;
-                        case 5: if (blog) findInBlog(); else if (nav) navNativeView.goHome(); else if (!tool) findInPage(current); break;
+                        case 5: if (blog) findInBlog(); else if (nav) navNativeView.goHome(); else if (!tool && !update) findInPage(current); break;
                         case 6: searchBlog(); break;
-                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else if (!nav && !tool) readAloud(current); break;
-                        case 8: if (blog) blogNativeView.scrollTop(); else if (nav) navNativeView.scrollTop(); else if (tool) imageToolView.scrollTo(0, 0); else current.scrollTo(0, 0); break;
+                        case 7: if (blog) readAloudText(blogNativeView.currentText()); else if (!nav && !tool && !update) readAloud(current); break;
+                        case 8: if (blog) blogNativeView.scrollTop(); else if (nav) navNativeView.scrollTop(); else if (tool) imageToolView.scrollTo(0, 0); else if (update) updateNativeView.scrollTop(); else current.scrollTo(0, 0); break;
                         default: showSettings(); break;
                     }
                 });
@@ -1514,7 +1535,7 @@ public class MainActivity extends Activity {
     private void applyStatusIcons(int tab) {
         // 导航页顶部深色、GitHub 顶栏黑色：图标切白色；
         // 主页/博客浅色：图标深色。深色模式一律白色。
-        boolean darkTop = dark || tab == 4;
+        boolean darkTop = dark;
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
         if (darkTop) {
@@ -1581,7 +1602,7 @@ public class MainActivity extends Activity {
                 "清除网页缓存",
                 "添加桌面小组件",
                 "检查更新",
-                "关于你睿来啦 v1.9.0"};
+                "关于你睿来啦 v1.10.0"};
         showListSheet("设置", items,
                 new String[]{"A", "▦", "☾", "♪", "✕", "▣", "↻", "♥"},
                 which -> {
@@ -1628,7 +1649,7 @@ public class MainActivity extends Activity {
                             checkForUpdate(true);
                             break;
                         default:
-                            showActionSheet("你睿来啦 v1.9.0",
+                            showActionSheet("你睿来啦 v1.10.0",
                                     "主页 / 博客 / 导航 / 工具 / 更新五合一\n"
                                             + "生命不息，折腾不止",
                                     new String[]{"好"}, 0, w -> { });
@@ -1732,7 +1753,7 @@ public class MainActivity extends Activity {
             selectTab(1);
             return;
         }
-        int tab = (currentTab == 0 || currentTab == 4) ? currentTab : 0;
+        int tab = currentTab == 0 ? 0 : 0;
         selectTab(tab);
         loaded[tab] = true;
         loadFresh(webViews[tab], url);
@@ -1919,7 +1940,7 @@ public class MainActivity extends Activity {
         if (next < 0 || next >= TAB_COUNT) return;
         source.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         selectTab(next);
-        if (loaded[next] || next == 1 || next == 2) reloadTab(next);
+        if (loaded[next] || next == 1 || next == 2 || next == 4) reloadTab(next);
     }
 
     private void hideKeyboard() {
@@ -1943,13 +1964,13 @@ public class MainActivity extends Activity {
         errorOverlay.setVisibility(View.GONE);
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean selected = i == index;
-            boolean nativeBlog = i == 1 || i == 2 || i == 3;
+            boolean nativeBlog = i == 1 || i == 2 || i == 3 || i == 4;
             if (webViews[i] != null) {
                 webViews[i].setVisibility(selected && !nativeBlog
                         ? View.VISIBLE : View.GONE);
             }
             if (selected) {
-                View shown = i == 1 ? blogNativeView : i == 2 ? navNativeView : i == 3 ? imageToolView : webViews[i];
+                View shown = i == 1 ? blogNativeView : i == 2 ? navNativeView : i == 3 ? imageToolView : i == 4 ? updateNativeView : webViews[i];
                 shown.setAlpha(0f);
                 shown.setTranslationY(dp(14));
                 shown.animate().alpha(1f).translationY(0f)
@@ -1977,7 +1998,13 @@ public class MainActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
         imageToolView.setVisibility(index == 3
                 ? View.VISIBLE : View.GONE);
-        if (!loaded[index] && index != 1 && index != 2 && index != 3) {
+        updateNativeView.setVisibility(index == 4
+                ? View.VISIBLE : View.GONE);
+        if (index == 4 && !loaded[4]) {
+            loaded[4] = true;
+            updateNativeView.refresh();
+        }
+        if (!loaded[index] && index != 1 && index != 2 && index != 3 && index != 4) {
             loaded[index] = true;
             loadFresh(webViews[index], URLS[index]);
         }

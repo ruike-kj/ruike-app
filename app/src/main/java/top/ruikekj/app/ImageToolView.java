@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.ExifInterface;
@@ -62,6 +63,7 @@ public class ImageToolView extends ScrollView {
         String resultMime;
         Uri savedUri;
         boolean keptOriginal;
+        boolean synthetic; // 拼图结果，没有原图 uri
         String note = "";
     }
 
@@ -87,6 +89,9 @@ public class ImageToolView extends ScrollView {
     private EditText widthInput;
     private EditText percentInput;
     private EditText targetInput;
+    private EditText watermarkInput;
+    private boolean watermarkOn;
+    private String watermarkPos = "br"; // br/bl/center
 
     public ImageToolView(android.content.Context context, Picker picker) {
         super(context);
@@ -136,6 +141,8 @@ public class ImageToolView extends ScrollView {
                 : percentInput.getText().toString();
         String keepTarget = targetInput == null ? ""
                 : targetInput.getText().toString();
+        String keepWatermark = watermarkInput == null ? "Ruike"
+                : watermarkInput.getText().toString();
         int keepScroll = getScrollY();
         removeAllViews();
         root = new LinearLayout(getContext());
@@ -218,6 +225,42 @@ public class ImageToolView extends ScrollView {
         targetInput = numberInput("压到多少 KB 以内，如 200；不填则不限制");
         targetInput.setText(keepTarget);
         root.addView(targetInput, inputParams());
+
+        root.addView(sectionTitle("水印"));
+        LinearLayout wmRow = chipRow();
+        addChip(wmRow, "无水印", !watermarkOn,
+                () -> { watermarkOn = false; build(); });
+        addChip(wmRow, "加水印", watermarkOn,
+                () -> { watermarkOn = true; build(); });
+        root.addView(wmRow);
+        if (watermarkOn) {
+            watermarkInput = new EditText(getContext());
+            watermarkInput.setHint("水印文字，如 Ruike");
+            watermarkInput.setText(keepWatermark);
+            watermarkInput.setTextSize(15);
+            watermarkInput.setTextColor(colorText);
+            watermarkInput.setHintTextColor(colorMuted);
+            watermarkInput.setSingleLine(true);
+            watermarkInput.setBackground(rounded(colorCard, 14));
+            watermarkInput.setPadding(dp(16), dp(12), dp(16), dp(12));
+            root.addView(watermarkInput, inputParams());
+            LinearLayout posRow = chipRow();
+            posRow.setPadding(0, dp(10), 0, 0);
+            addChip(posRow, "右下角", "br".equals(watermarkPos),
+                    () -> { watermarkPos = "br"; build(); });
+            addChip(posRow, "左下角", "bl".equals(watermarkPos),
+                    () -> { watermarkPos = "bl"; build(); });
+            addChip(posRow, "居中", "center".equals(watermarkPos),
+                    () -> { watermarkPos = "center"; build(); });
+            root.addView(posRow);
+        }
+
+        root.addView(sectionTitle("拼图（用已选图片）"));
+        LinearLayout collageRow = chipRow();
+        addChip(collageRow, "纵向长图", false, () -> makeCollage("vertical"));
+        addChip(collageRow, "横向长图", false, () -> makeCollage("horizontal"));
+        addChip(collageRow, "九宫格", false, () -> makeCollage("grid"));
+        root.addView(collageRow);
 
         TextView process = text("开始处理", 16, Color.WHITE, true);
         process.setGravity(Gravity.CENTER);
@@ -502,13 +545,17 @@ public class ImageToolView extends ScrollView {
         // 整批用同一份设置快照，处理中途改格式/质量不影响这一批
         String formatSnapshot = format;
         int qualitySnapshot = quality;
+        String watermarkSnapshot = watermarkOn && watermarkInput != null
+                ? watermarkInput.getText().toString().trim() : "";
+        String watermarkPosSnapshot = watermarkPos;
         processing = true;
         progress.setVisibility(View.VISIBLE);
         java.util.List<Item> snapshot = new ArrayList<>(items);
         new Thread(() -> {
             for (Item item : snapshot) {
                 processItem(item, maxWidth, percent, targetKb,
-                        formatSnapshot, qualitySnapshot);
+                        formatSnapshot, qualitySnapshot,
+                        watermarkSnapshot, watermarkPosSnapshot);
             }
             post(() -> {
                 processing = false;
@@ -519,7 +566,10 @@ public class ImageToolView extends ScrollView {
     }
 
     private void processItem(Item item, int maxWidth, int percent, int targetKb,
-                             String format, int quality) {
+                             String format, int quality,
+                             String watermark, String watermarkPos) {
+        if (item.synthetic) return; // 拼图结果不重复处理
+        boolean hasWatermark = watermark != null && !watermark.isEmpty();
         item.note = "";
         item.keptOriginal = false;
         item.savedUri = null;
@@ -533,7 +583,7 @@ public class ImageToolView extends ScrollView {
             }
             // 原图已在目标内且不改格式尺寸：直接保留
             boolean noResize = maxWidth <= 0 && percent >= 100;
-            if ("image/gif".equals(mime) && "keep".equals(format) && noResize) {
+            if ("image/gif".equals(mime) && "keep".equals(format) && noResize && !hasWatermark) {
                 item.result = readAll(item.uri);
                 item.keptOriginal = true;
                 item.resultMime = "image/gif";
@@ -542,7 +592,7 @@ public class ImageToolView extends ScrollView {
                 return;
             }
             if (targetKb > 0 && item.origSize <= targetKb * 1024L
-                    && "keep".equals(format) && noResize) {
+                    && "keep".equals(format) && noResize && !hasWatermark) {
                 item.result = readAll(item.uri);
                 item.keptOriginal = true;
                 setResultMeta(item, outFormat);
@@ -576,6 +626,9 @@ public class ImageToolView extends ScrollView {
                 canvas.drawBitmap(bitmap, 0, 0, null);
                 bitmap = flat;
             }
+            if (hasWatermark) {
+                bitmap = drawWatermark(bitmap, watermark, watermarkPos);
+            }
             byte[] encoded = encode(bitmap, outFormat, quality, targetKb);
             if (targetKb > 0 && encoded.length > targetKb * 1024L) {
                 item.note = "png".equals(outFormat)
@@ -588,7 +641,7 @@ public class ImageToolView extends ScrollView {
                 return;
             }
             if (encoded.length >= item.origSize && "keep".equals(format)
-                    && noResize && targetKb <= 0) {
+                    && noResize && targetKb <= 0 && !hasWatermark) {
                 item.result = readAll(item.uri);
                 item.keptOriginal = true;
                 item.note = "压缩后反而更大，已保留原图";
@@ -603,6 +656,189 @@ public class ImageToolView extends ScrollView {
             item.note = "处理失败，已跳过";
             item.result = null;
         }
+    }
+
+    private Bitmap drawWatermark(Bitmap src, String text, String pos) {
+        Bitmap out = src.copy(Bitmap.Config.ARGB_8888, true);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float size = Math.max(28f, out.getWidth() * 0.04f);
+        paint.setTextSize(size);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setColor(Color.WHITE);
+        paint.setAlpha(215);
+        paint.setShadowLayer(size * 0.12f, 0, size * 0.05f,
+                Color.argb(160, 0, 0, 0));
+        float tw = paint.measureText(text);
+        float pad = size * 0.7f;
+        float x;
+        float y;
+        if ("center".equals(pos)) {
+            x = (out.getWidth() - tw) / 2f;
+            y = out.getHeight() / 2f + size / 3f;
+        } else if ("bl".equals(pos)) {
+            x = pad;
+            y = out.getHeight() - pad;
+        } else {
+            x = out.getWidth() - tw - pad;
+            y = out.getHeight() - pad;
+        }
+        canvas.drawText(text, x, y, paint);
+        return out;
+    }
+
+    private void makeCollage(String mode) {
+        if (processing) return;
+        java.util.List<Item> snapshot = new ArrayList<>();
+        for (Item item : items) if (!item.synthetic) snapshot.add(item);
+        if (snapshot.size() < 2) {
+            Toast.makeText(getContext(), "拼图至少选 2 张图片",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        processing = true;
+        progress.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            Item collage = null;
+            String error = null;
+            try {
+                collage = buildCollage(snapshot, mode);
+            } catch (OutOfMemoryError e) {
+                error = "图片太多太大，拼图内存不足";
+            } catch (Exception e) {
+                error = "拼图失败，换几张图试试";
+            }
+            Item result = collage;
+            String err = error;
+            post(() -> {
+                processing = false;
+                progress.setVisibility(View.GONE);
+                if (result != null) {
+                    items.add(0, result);
+                    renderList();
+                    Toast.makeText(getContext(),
+                            "拼图完成，在列表最上面，可保存或分享",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(getContext(),
+                            err == null ? "拼图失败" : err,
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private Item buildCollage(java.util.List<Item> src, String mode)
+            throws Exception {
+        java.util.List<Bitmap> bitmaps = new ArrayList<>();
+        long origTotal = 0;
+        for (Item item : src) {
+            Bitmap b = decodeFull(item, 1600, 100);
+            if (b == null) continue;
+            b = applyExifRotation(item.uri, b);
+            // 单张先压到长边 1600，防拼图画布爆内存
+            int longest = Math.max(b.getWidth(), b.getHeight());
+            if (longest > 1600) {
+                float scale = 1600f / longest;
+                b = Bitmap.createScaledBitmap(b,
+                        Math.max(1, Math.round(b.getWidth() * scale)),
+                        Math.max(1, Math.round(b.getHeight() * scale)), true);
+            }
+            bitmaps.add(b);
+            origTotal += item.origSize;
+        }
+        if (bitmaps.size() < 2) return null;
+        int gap = 8;
+        Bitmap canvasBitmap;
+        Canvas canvas;
+        if ("grid".equals(mode)) {
+            int cols = bitmaps.size() <= 4 ? 2 : 3;
+            int rows = (bitmaps.size() + cols - 1) / cols;
+            int cell = 540;
+            canvasBitmap = Bitmap.createBitmap(
+                    cols * cell + gap * (cols + 1),
+                    rows * cell + gap * (rows + 1),
+                    Bitmap.Config.ARGB_8888);
+            canvas = new Canvas(canvasBitmap);
+            canvas.drawColor(Color.WHITE);
+            for (int i = 0; i < bitmaps.size(); i++) {
+                Bitmap b = bitmaps.get(i);
+                float scale = Math.max((float) cell / b.getWidth(),
+                        (float) cell / b.getHeight());
+                int w = Math.round(b.getWidth() * scale);
+                int h = Math.round(b.getHeight() * scale);
+                Bitmap scaled = Bitmap.createScaledBitmap(b, w, h, true);
+                int x = gap + (i % cols) * (cell + gap) - (w - cell) / 2;
+                int y = gap + (i / cols) * (cell + gap) - (h - cell) / 2;
+                canvas.save();
+                canvas.clipRect(gap + (i % cols) * (cell + gap),
+                        gap + (i / cols) * (cell + gap),
+                        gap + (i % cols) * (cell + gap) + cell,
+                        gap + (i / cols) * (cell + gap) + cell);
+                canvas.drawBitmap(scaled, x, y, null);
+                canvas.restore();
+            }
+        } else if ("horizontal".equals(mode)) {
+            int targetH = 1080;
+            int totalW = gap;
+            java.util.List<Bitmap> scaledList = new ArrayList<>();
+            for (Bitmap b : bitmaps) {
+                int w = Math.max(1, b.getWidth() * targetH / b.getHeight());
+                scaledList.add(Bitmap.createScaledBitmap(b, w, targetH, true));
+                totalW += w + gap;
+            }
+            if (totalW > 12000) throw new Exception("too wide");
+            canvasBitmap = Bitmap.createBitmap(totalW, targetH + gap * 2,
+                    Bitmap.Config.ARGB_8888);
+            canvas = new Canvas(canvasBitmap);
+            canvas.drawColor(Color.WHITE);
+            int x = gap;
+            for (Bitmap b : scaledList) {
+                canvas.drawBitmap(b, x, gap, null);
+                x += b.getWidth() + gap;
+            }
+        } else {
+            int targetW = 1080;
+            int totalH = gap;
+            java.util.List<Bitmap> scaledList = new ArrayList<>();
+            for (Bitmap b : bitmaps) {
+                int h = Math.max(1, b.getHeight() * targetW / b.getWidth());
+                scaledList.add(Bitmap.createScaledBitmap(b, targetW, h, true));
+                totalH += h + gap;
+            }
+            if (totalH > 16000) throw new Exception("too tall");
+            canvasBitmap = Bitmap.createBitmap(targetW + gap * 2, totalH,
+                    Bitmap.Config.ARGB_8888);
+            canvas = new Canvas(canvasBitmap);
+            canvas.drawColor(Color.WHITE);
+            int y = gap;
+            for (Bitmap b : scaledList) {
+                canvas.drawBitmap(b, gap, y, null);
+                y += b.getHeight() + gap;
+            }
+        }
+        if (watermarkOn && watermarkInput != null) {
+            String wm = watermarkInput.getText().toString().trim();
+            if (!wm.isEmpty()) {
+                canvasBitmap = drawWatermark(canvasBitmap, wm, watermarkPos);
+            }
+        }
+        Item item = new Item();
+        item.synthetic = true;
+        item.name = "拼图_" + bitmaps.size() + "张.jpg";
+        item.resultName = item.name;
+        item.resultMime = "image/jpeg";
+        item.width = canvasBitmap.getWidth();
+        item.height = canvasBitmap.getHeight();
+        item.origSize = origTotal;
+        item.result = encode(canvasBitmap, "jpeg", quality, 0);
+        item.note = "拼图结果 " + item.width + "×" + item.height;
+        int sample = 1;
+        while (Math.max(item.width, item.height) / sample > 256) sample *= 2;
+        item.thumb = Bitmap.createScaledBitmap(canvasBitmap,
+                Math.max(1, item.width / sample),
+                Math.max(1, item.height / sample), true);
+        return item;
     }
 
     private void setResultMeta(Item item, String outFormat) {
