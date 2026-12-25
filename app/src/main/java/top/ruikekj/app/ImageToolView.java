@@ -90,7 +90,8 @@ public class ImageToolView extends ScrollView {
     private EditText percentInput;
     private EditText targetInput;
     private EditText watermarkInput;
-    private boolean watermarkOn;
+    private boolean watermarkOn = true;
+    private String toolMode = "compress"; // compress / watermark
     private String watermarkPos = "br"; // br/bl/center
 
     public ImageToolView(android.content.Context context, Picker picker) {
@@ -153,7 +154,7 @@ public class ImageToolView extends ScrollView {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(text("图片工具", 22, colorText, true));
-        TextView sub = text("压缩与格式转换，全在手机本地处理，不上传",
+        TextView sub = text("全在手机本地处理，不上传",
                 13, colorMuted, false);
         sub.setPadding(0, dp(4), 0, dp(14));
         root.addView(sub);
@@ -165,6 +166,16 @@ public class ImageToolView extends ScrollView {
         pick.setOnClickListener(v -> picker.pickImages());
         root.addView(pick);
 
+        // 两个小页面：压缩转换 / 水印拼图
+        LinearLayout modeRow = chipRow();
+        modeRow.setPadding(0, dp(14), 0, dp(2));
+        addChip(modeRow, "压缩转换", "compress".equals(toolMode),
+                () -> { toolMode = "compress"; build(); scrollTo(0, 0); });
+        addChip(modeRow, "水印拼图", "watermark".equals(toolMode),
+                () -> { toolMode = "watermark"; build(); scrollTo(0, 0); });
+        root.addView(modeRow);
+
+        if ("compress".equals(toolMode)) {
         // 输出格式
         root.addView(sectionTitle("输出格式"));
         LinearLayout formatRow = chipRow();
@@ -225,7 +236,7 @@ public class ImageToolView extends ScrollView {
         targetInput = numberInput("压到多少 KB 以内，如 200；不填则不限制");
         targetInput.setText(keepTarget);
         root.addView(targetInput, inputParams());
-
+        } else {
         root.addView(sectionTitle("水印"));
         LinearLayout wmRow = chipRow();
         addChip(wmRow, "无水印", !watermarkOn,
@@ -261,8 +272,10 @@ public class ImageToolView extends ScrollView {
         addChip(collageRow, "横向长图", false, () -> makeCollage("horizontal"));
         addChip(collageRow, "九宫格", false, () -> makeCollage("grid"));
         root.addView(collageRow);
+        }
 
-        TextView process = text("开始处理", 16, Color.WHITE, true);
+        TextView process = text("compress".equals(toolMode)
+                ? "开始处理" : "开始加水印", 16, Color.WHITE, true);
         process.setGravity(Gravity.CENTER);
         process.setBackground(rounded(colorAccent, 16));
         process.setPadding(0, dp(15), 0, dp(15));
@@ -539,13 +552,17 @@ public class ImageToolView extends ScrollView {
             Toast.makeText(getContext(), "先选择图片", Toast.LENGTH_SHORT).show();
             return;
         }
-        int maxWidth = "width".equals(sizeMode) ? parseInt(widthInput, 0) : 0;
-        int percent = "percent".equals(sizeMode) ? parseInt(percentInput, 100) : 100;
-        int targetKb = parseInt(targetInput, 0);
+        boolean compressMode = "compress".equals(toolMode);
+        int maxWidth = compressMode && "width".equals(sizeMode)
+                ? parseInt(widthInput, 0) : 0;
+        int percent = compressMode && "percent".equals(sizeMode)
+                ? parseInt(percentInput, 100) : 100;
+        int targetKb = compressMode ? parseInt(targetInput, 0) : 0;
         // 整批用同一份设置快照，处理中途改格式/质量不影响这一批
-        String formatSnapshot = format;
-        int qualitySnapshot = quality;
-        String watermarkSnapshot = watermarkOn && watermarkInput != null
+        String formatSnapshot = compressMode ? format : "keep";
+        int qualitySnapshot = compressMode ? quality : 92;
+        String watermarkSnapshot = !compressMode && watermarkOn
+                && watermarkInput != null
                 ? watermarkInput.getText().toString().trim() : "";
         String watermarkPosSnapshot = watermarkPos;
         processing = true;
